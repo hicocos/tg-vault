@@ -41,7 +41,7 @@ router.get('/options', requireAuth, async (_req: Request, res: Response) => {
     }
 });
 
-router.post('/', requireAuth, async (req: Request, res: Response) => {
+router.post(['/', '/from-template'], requireAuth, async (req: Request, res: Response) => {
     const source = req.body?.source;
     const userId = req.body?.userId;
     if (typeof source !== 'string' || !source.trim()) return res.status(400).json({ error: '请输入 Telegram 订阅来源' });
@@ -55,8 +55,9 @@ router.post('/', requireAuth, async (req: Request, res: Response) => {
             return res.status(403).json({ error: '该通知用户未通过 Telegram Bot 身份验证或不在允许名单中' });
         }
         const subscription = await subscribeTelegramChannel(
-            Number(userId), userId, source.trim(), configuration.folderOverride, undefined, configuration,
+            Number(userId), userId, source.trim(), configuration.folderOverride, undefined, configuration, undefined, req.path !== '/',
         );
+        if (!subscription) return res.status(409).json({ code: 'SUBSCRIPTION_EXISTS', error: '该通知用户已订阅此频道，已有订阅未修改' });
         res.status(201).json({ subscription });
     } catch (error) {
         console.error('创建 Telegram 订阅失败:', error);

@@ -776,6 +776,7 @@ export async function subscribeTelegramChannel(
     locale: TelegramLocale = DEFAULT_LOCALE,
     configuration?: Omit<TelegramSubscriptionConfiguration, 'folderOverride'>,
     requiredExistingTarget?: StorageTargetSnapshot,
+    createOnly = false,
 ) {
 
     const resolved = await resolveTelegramSource(sourceInput, locale);
@@ -797,9 +798,9 @@ export async function subscribeTelegramChannel(
              file_filter_mode = CASE WHEN $13::boolean THEN EXCLUDED.file_filter_mode ELSE telegram_channel_subscriptions.file_filter_mode END,
              file_filter_types = CASE WHEN $13::boolean THEN EXCLUDED.file_filter_types ELSE telegram_channel_subscriptions.file_filter_types END,
              updated_at = NOW()
-         WHERE NOT $16::boolean OR (telegram_channel_subscriptions.target_mode = 'fixed'
+         WHERE NOT $19::boolean AND (NOT $16::boolean OR (telegram_channel_subscriptions.target_mode = 'fixed'
              AND telegram_channel_subscriptions.target_provider = $17
-             AND telegram_channel_subscriptions.target_account_id IS NOT DISTINCT FROM $18::uuid)
+             AND telegram_channel_subscriptions.target_account_id IS NOT DISTINCT FROM $18::uuid))
          RETURNING *`,
         [userId, chatId || null, resolved.source, resolved.originalSource, resolved.sourceType, title, latestMessageId, folderOverride || null,
             configuration?.targetMode || 'follow_global',
@@ -807,7 +808,7 @@ export async function subscribeTelegramChannel(
             configuration?.targetMode === 'fixed' ? configuration.targetAccountId : null,
             configuration?.adFilterMode || 'off', Boolean(configuration),
             configuration?.fileFilterMode || 'all', configuration?.fileFilterTypes || [],
-            Boolean(requiredExistingTarget), requiredExistingTarget?.provider.name || null, requiredExistingTarget?.accountId || null],
+            Boolean(requiredExistingTarget), requiredExistingTarget?.provider.name || null, requiredExistingTarget?.accountId || null, createOnly],
     );
     // Web configuration and account validation commit together; unchanged Bot callers
     // retain their existing target/filter settings when restoring a subscription.
