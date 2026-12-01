@@ -13,10 +13,10 @@ export interface TaskCenterDismissal {
     taskUpdatedAt: Date | string;
 }
 
-const DISMISSIBLE_STATES = new Set(['completed', 'failed', 'cancelled', 'disabled', 'interrupted', 'retry_required']);
+export const DISMISSIBLE_STATES: readonly string[] = ['completed', 'failed', 'cancelled', 'disabled', 'interrupted', 'retry_required'];
 
 export function isTaskDismissible(task: Pick<TaskCenterIdentity, 'status'>): boolean {
-    return DISMISSIBLE_STATES.has(task.status);
+    return DISMISSIBLE_STATES.includes(task.status);
 }
 
 function version(value: Date | string): number {

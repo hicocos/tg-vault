@@ -1252,6 +1252,10 @@ export function getDownloadTaskSnapshot(groupId: string, chatId?: string, userId
     return downloadQueue.getGroupSnapshot(groupId, { chatId, userId });
 }
 
+export function listTaskCenterLiveGroups() {
+    return downloadQueue.listGroupSnapshots();
+}
+
 export function prioritizeDownloadTaskGroup(groupId: string, chatId: string, userId: number) {
     return downloadQueue.prioritizeGroup(groupId, { chatId, userId });
 }
@@ -2533,6 +2537,7 @@ export async function downloadTelegramChannelRange(
         title: sourceEntity.toString(),
         chatId: chatIdStr,
         hidden: true,
+        channelJobId: executionGroupKey,
         expectedTotal: downloadableRefs.length,
     });
     if (downloadableRefs.length > 0) {

@@ -110,6 +110,17 @@ function mapTask(row: any): TransferTaskRecord {
     };
 }
 
+export async function getTransferTasksByKeys(keys: Array<{ sourceType: string; id: string }>): Promise<TransferTaskRecord[]> {
+    if (keys.length === 0) return [];
+    const result = await query(
+        `SELECT t.* FROM transfer_tasks t
+         JOIN unnest($1::text[], $2::text[]) AS picked(source_type, id)
+           ON t.source_type = picked.source_type AND t.id = picked.id`,
+        [keys.map(key => key.sourceType), keys.map(key => key.id)],
+    );
+    return result.rows.map(mapTask);
+}
+
 export async function createTransferTask(input: CreateTransferTaskInput): Promise<TransferTaskRecord> {
     const result = await query(
         `INSERT INTO transfer_tasks

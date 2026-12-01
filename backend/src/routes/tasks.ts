@@ -2,24 +2,30 @@ import { Router, type Request, type Response } from 'express';
 import { query } from '../db/index.js';
 import { requireAuth, getAuthToken } from './auth.js';
 import { webDestructiveConfirmationStore } from '../services/webDestructiveConfirmation.js';
-import { listTransferTasks } from '../services/transferTasks.js';
+import { getTransferTasksByKeys } from '../services/transferTasks.js';
 
-import { getDownloadTaskSnapshot, getChannelExecutionGroup } from '../services/telegramUpload.js';
-import { filterDismissedTasks, isTaskDismissible, loadTaskCenterDismissals, saveTaskCenterDismissals } from '../services/taskCenterDismissals.js';
-import { mapTelegramChannelJob, mapTransferTask } from '../services/unifiedTaskMapper.js';
+import { isTaskDismissible, saveTaskCenterDismissals } from '../services/taskCenterDismissals.js';
+import { listDismissibleTaskCenterCandidates, listTaskCenterPage, parseTaskQuickFilter, taskCenterKey, type TaskCenterCandidate } from '../services/taskCenterList.js';
+import { mapTelegramChannelJob, mapTransferTask, type UnifiedTask, type UnifiedTaskSourceType } from '../services/unifiedTaskMapper.js';
 import { channelRuntimeView } from '../services/telegramChannelRuntimeView.js';
 import { getTelegramTaskFailures, parseTaskFailurePage } from '../services/telegramTaskFailures.js';
 import crypto from 'node:crypto';
-import { qbEnabled } from '../services/qbittorrentConfig.js';
 import { controlStoredTask, TaskControlError, type StoredTaskSource, type TaskAction } from '../services/taskControl.js';
 
 const router = Router();
 
-async function collectUnifiedTasks(limit: number, accountId?: string): Promise<any[]> {
-        const accountLimit = accountId ? 500 : limit;
+async function loadUnifiedTaskPage(page: TaskCenterCandidate[]) {
+        if (page.length === 0) return [];
+        const selected = new Map(page.map(task => [taskCenterKey(task), task]));
+        const ids = (source: UnifiedTaskSourceType) => page.filter(task => task.sourceType === source).map(task => task.id);
+        const channelIds = ids('telegram_channel');
+        const chunkIds = ids('web_upload');
+        const subscriptionIds = ids('subscription');
+        const targetIds = ids('telegram_target');
+        const empty = { rows: [] };
         const [transfers, channels, chunks, subscriptions, targets, accounts] = await Promise.all([
-            listTransferTasks({ limit: accountLimit, targetAccountId: accountId }),
-            query(
+            getTransferTasksByKeys(page.filter(task => task.sourceType === 'telegram_bot' || task.sourceType === 'qbittorrent')),
+            channelIds.length ? query(
                 `SELECT j.*,
                         COUNT(i.id)::int AS item_count,
                         COUNT(i.id) FILTER (WHERE i.status = 'success')::int AS completed_items,
@@ -34,38 +40,34 @@ async function collectUnifiedTasks(limit: number, accountId?: string): Promise<a
                         GREATEST(j.updated_at, MAX(i.updated_at)) AS progress_updated_at
                  FROM telegram_background_jobs j
                  LEFT JOIN telegram_download_items i ON i.job_id = j.id AND i.status <> 'excluded'
-                 WHERE ($2::uuid IS NULL OR (j.params->>'storageAccountId') = $2::text)
-                 GROUP BY j.id
-                 ORDER BY j.updated_at DESC LIMIT $1`,
-                [accountLimit, accountId || null],
-            ),
-            query(
+                 WHERE j.id = ANY($1::uuid[])
+                 GROUP BY j.id`,
+                [channelIds],
+            ) : empty,
+            chunkIds.length ? query(
                 `SELECT * FROM chunk_upload_sessions
-                 WHERE status IN ('open','completing','failed') AND expires_at > NOW()
-                   AND ($2::uuid IS NULL OR target_account_id = $2::uuid)
-                 ORDER BY updated_at DESC LIMIT $1`,
-                [accountLimit, accountId || null],
-            ),
-            query(
-                `SELECT * FROM telegram_channel_subscriptions
-                 WHERE ($2::uuid IS NULL OR (target_mode = 'fixed' AND target_account_id = $2::uuid))
-                 ORDER BY updated_at DESC LIMIT $1`,
-                [accountLimit, accountId || null],
-            ),
-            query(
+                 WHERE status IN ('open','completing','failed') AND expires_at > NOW() AND upload_id = ANY($1::uuid[])`,
+                [chunkIds],
+            ) : empty,
+            subscriptionIds.length ? query(
+                'SELECT * FROM telegram_channel_subscriptions WHERE id = ANY($1::uuid[])',
+                [subscriptionIds],
+            ) : empty,
+            targetIds.length ? query(
                 `SELECT chat_id, mode, account_id, provider, expires_at, updated_at
                  FROM telegram_target_states
                  WHERE account_id IS NOT NULL AND expires_at > NOW()
-                   AND ($2::uuid IS NULL OR account_id = $2::uuid)
-                 ORDER BY updated_at DESC LIMIT $1`,
-                [accountLimit, accountId || null],
-            ),
+                   AND (chat_id::text || ':' || mode) = ANY($1::text[])`,
+                [targetIds],
+            ) : empty,
             query('SELECT id, name FROM storage_accounts'),
         ]);
         const accountNames = new Map(accounts.rows.map(row => [String(row.id), String(row.name)]));
-        const showQb = await qbEnabled();
-        const tasks = transfers.filter(task => task.sourceType !== 'qbittorrent' || showQb).map(task => mapTransferTask(task, accountNames, task.sourceType === 'telegram_bot' ? getDownloadTaskSnapshot(task.id) : undefined));
-        for (const row of channels.rows) tasks.push(mapTelegramChannelJob(channelRuntimeView(row, getChannelExecutionGroup(String(row.id))), accountNames));
+        const tasks: UnifiedTask[] = transfers.map(task => mapTransferTask(task, accountNames, selected.get(taskCenterKey(task))!.live));
+        for (const row of channels.rows) {
+            const live = selected.get(taskCenterKey({ sourceType: 'telegram_channel', id: row.id }))!.live;
+            tasks.push(mapTelegramChannelJob(channelRuntimeView(row, live), accountNames));
+        }
         for (const row of chunks.rows) {
             const total = Number(row.total_size || 0);
             const received = Number(row.received_bytes || 0);
@@ -159,27 +161,32 @@ async function collectUnifiedTasks(limit: number, accountId?: string): Promise<a
             });
         }
 
-        return tasks;
+        const details = new Map(tasks.map(task => [taskCenterKey(task), task]));
+        return page.flatMap(candidate => {
+            const task = details.get(taskCenterKey(candidate));
+            return task && task.status === candidate.status
+                ? [{ ...task, dismissible: isTaskDismissible(task) }] : [];
+        });
 }
 
 router.get('/', requireAuth, async (req: Request, res: Response) => {
     try {
-        const limit = Math.max(1, Math.min(500, Number(req.query.limit || 200)));
+        const requestedLimit = Number(req.query.limit ?? 200);
+        const offset = Number(req.query.offset ?? 0);
+        const quickFilter = parseTaskQuickFilter(req.query.quickFilter);
+        if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || !Number.isSafeInteger(offset) || offset < 0 || !quickFilter) {
+            return res.status(400).json({ error: '无效的任务筛选或分页参数' });
+        }
+        const limit = Math.min(500, requestedLimit);
         const accountId = String(req.query.accountId || '').trim();
         if (accountId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(accountId)) {
             return res.status(400).json({ error: '无效的存储账户 ID' });
         }
-        const tasks = filterDismissedTasks(await collectUnifiedTasks(limit, accountId || undefined), await loadTaskCenterDismissals())
-            .map(task => ({ ...task, dismissible: isTaskDismissible(task) }));
         const source = String(req.query.source || '').trim();
         const status = String(req.query.status || '').trim();
-        const filtered = tasks
-            .filter(task => !source || task.sourceType === source)
-            .filter(task => !status || task.status === status)
-            .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-        const total = filtered.length;
-        const page = filtered.slice(0, limit);
-        res.json({ tasks: page, total, returned: page.length, generatedAt: new Date().toISOString() });
+        const { page, total, summary } = await listTaskCenterPage({ source, accountId, status, quickFilter, limit, offset });
+        const tasks = await loadUnifiedTaskPage(page);
+        res.json({ tasks, total, returned: tasks.length, summary, generatedAt: new Date().toISOString() });
     } catch (error) {
         console.error('获取统一任务列表失败:', error);
         res.status(500).json({ error: '获取任务列表失败' });
@@ -197,13 +204,12 @@ router.post('/dismissals/prepare', requireAuth, async (req: Request, res: Respon
         if (accountId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(accountId)) {
             return res.status(400).json({ error: '无效的存储账户 ID' });
         }
-        const requested = Array.isArray(req.body?.tasks) ? req.body.tasks : [];
-        const requestedKeys = new Set(requested.map((item: any) => `${String(item.sourceType)}:${String(item.id)}`));
-        const all = filterDismissedTasks(await collectUnifiedTasks(500, accountId || undefined), await loadTaskCenterDismissals());
-        const selected = all
-            .filter(task => isTaskDismissible(task))
-            .filter(task => requestedKeys.size > 0 ? requestedKeys.has(`${task.sourceType}:${task.id}`) : (!source || task.sourceType === source) && (!status || task.status === status))
-            .map(task => ({ sourceType: task.sourceType, id: task.id, status: task.status, title: task.title, updatedAt: task.updatedAt }));
+        const requested = req.body?.tasks;
+        if (requested !== undefined && (!Array.isArray(requested) || requested.length > 500
+            || requested.some(item => !item || typeof item.sourceType !== 'string' || typeof item.id !== 'string'))) {
+            return res.status(400).json({ error: '无效的任务选择' });
+        }
+        const selected = await listDismissibleTaskCenterCandidates({ source, accountId }, status, requested);
         if (selected.length === 0) return res.status(409).json({ error: '当前范围没有可删除的终态记录' });
         const context = JSON.stringify(selected);
         const snapshotId = crypto.createHash('sha256').update(context).digest('hex');
@@ -230,14 +236,14 @@ router.post('/dismissals/confirm', requireAuth, async (req: Request, res: Respon
         : { status: 'missing' as const };
     if (confirmed.status !== 'ok') return res.status(409).json({ error: '需要一次性任务删除确认令牌', code: 'CONFIRMATION_REQUIRED' });
     try {
-        const frozen = JSON.parse(context) as any[];
-        const live = await collectUnifiedTasks(500);
-        const liveMap = new Map(live.map(task => [`${task.sourceType}:${task.id}`, task]));
-        const dismissed: any[] = [];
-        const failed: any[] = [];
+        const frozen = JSON.parse(context) as TaskCenterCandidate[];
+        const live = await listDismissibleTaskCenterCandidates({}, '', frozen);
+        const liveMap = new Map(live.map(task => [taskCenterKey(task), task]));
+        const dismissed: TaskCenterCandidate[] = [];
+        const failed: Array<{ sourceType: UnifiedTaskSourceType; id: string; reason: string }> = [];
         for (const item of frozen) {
-            const task = liveMap.get(`${item.sourceType}:${item.id}`);
-            if (!task || !isTaskDismissible(task) || new Date(task.updatedAt).getTime() !== new Date(item.updatedAt).getTime()) {
+            const task = liveMap.get(taskCenterKey(item));
+            if (!task || !isTaskDismissible(task) || task.status !== item.status || task.updatedAt !== item.updatedAt) {
                 failed.push({ sourceType: item.sourceType, id: item.id, reason: '任务状态或版本已变化' });
             } else dismissed.push(task);
         }

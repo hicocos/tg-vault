@@ -55,12 +55,11 @@ export function parseTaskOptions(value: unknown): Record<string, any> {
     }
 }
 
-function channelStatus(status: string): string {
-    if (status === 'queued') return 'pending';
-    if (status === 'cooling') return 'waiting';
-    if (status === 'completed_with_errors') return 'failed';
-    return status;
-}
+export const CHANNEL_TASK_STATUS: ReadonlyMap<string, string> = new Map([
+    ['queued', 'pending'],
+    ['cooling', 'waiting'],
+    ['completed_with_errors', 'failed'],
+]);
 
 /** Both clients count settled items, including failures and skips, as processed. */
 export function telegramChannelJobCounts(row: Record<string, unknown>) {
@@ -77,7 +76,8 @@ export function telegramChannelJobCounts(row: Record<string, unknown>) {
 }
 
 export function telegramChannelJobTaskState(row: Record<string, unknown>): TelegramChannelTaskState {
-    let status = String(row.runtime_status || channelStatus(String(row?.status || 'pending')));
+    const storedStatus = String(row.status || 'pending');
+    let status = String(row.runtime_status || CHANNEL_TASK_STATUS.get(storedStatus) || storedStatus);
     const scanStatus = String(row?.scan_status || 'pending');
     const counts = telegramChannelJobCounts(row);
     if (status === 'awaiting_selection') return { status, stage: 'awaiting_selection' };
@@ -150,18 +150,22 @@ export function mapTelegramChannelJob(row: any, accountNames: ReadonlyMap<string
     };
 }
 
+export function transferTaskStatus(status: string, live?: DownloadTaskGroupSnapshot): string {
+    return live
+        ? live.state === 'paused' || live.state === 'pausing' ? live.state
+            : live.state === 'cancelling' || live.state === 'cancelled' ? 'cancelled'
+                : live.state === 'completed' ? live.failed > 0 ? 'failed' : 'completed'
+                    : live.state === 'running' ? 'running' : 'pending'
+        : status;
+}
+
 export function mapTransferTask(task: TransferTaskRecord, accountNames: ReadonlyMap<string, string>, live?: DownloadTaskGroupSnapshot): UnifiedTask {
     const fallbackProgress = live
         ? live.total > 0 ? Math.min(100, (live.completed + live.failed + live.cancelled) / live.total * 100) : 0
         : task.progress;
     const telemetry = downloadProgressView(live || { totalBytes: task.totalBytes, completedBytes: task.transferredBytes, ...task.payload }, live ? ['running', 'pausing'].includes(live.state) : task.status === 'running', fallbackProgress);
     const telegram = task.sourceType === 'telegram_bot';
-    const status = live
-        ? live.state === 'paused' || live.state === 'pausing' ? live.state
-            : live.state === 'cancelling' || live.state === 'cancelled' ? 'cancelled'
-                : live.state === 'completed' ? live.failed > 0 ? 'failed' : 'completed'
-                    : live.state === 'running' ? 'running' : 'pending'
-        : task.status;
+    const status = transferTaskStatus(task.status, live);
     const retryable = live ? status === 'failed' : task.retryable;
     const terminal = live && ['completed', 'cancelled'].includes(live.state);
     return {

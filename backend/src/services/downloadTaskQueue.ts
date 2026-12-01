@@ -22,6 +22,7 @@ export interface DownloadTaskGroupInput {
     targetFolder?: string | null;
     expectedTotal?: number;
     hidden?: boolean;
+    channelJobId?: string;
 }
 
 export interface DownloadTaskScope {
@@ -189,6 +190,7 @@ export class DownloadTaskQueue {
             if (current.targetAccountId === undefined && input.targetAccountId !== undefined) current.targetAccountId = input.targetAccountId;
             current.targetFolder = input.targetFolder ?? current.targetFolder;
             current.hidden = input.hidden ?? current.hidden;
+            current.channelJobId = input.channelJobId ?? current.channelJobId;
             current.expectedTotal = Math.max(current.expectedTotal, Math.max(0, input.expectedTotal || 0));
             current.updatedAt = this.nextGroupVersion(current, now);
             this.notifyGroup(current);
@@ -358,6 +360,10 @@ export class DownloadTaskQueue {
             .filter(group => includeHidden || !group.hidden)
             .filter(group => this.matchesScope(group, scope));
         return matches.length === 1 ? this.snapshotGroup(matches[0]) : undefined;
+    }
+
+    listGroupSnapshots(): DownloadTaskGroupSnapshot[] {
+        return Array.from(this.groups.values(), group => this.snapshotGroup(group));
     }
 
     getGroup(groupId: string, scope: DownloadTaskScope = {}, includeHidden = false): DownloadTaskGroupSnapshot | undefined {
@@ -975,6 +981,7 @@ export class DownloadTaskQueue {
             targetFolder: group.targetFolder,
             expectedTotal: group.expectedTotal,
             hidden: group.hidden,
+            channelJobId: group.channelJobId,
             state,
             total,
             active: executingTasks.length,
