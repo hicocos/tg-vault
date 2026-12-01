@@ -296,7 +296,7 @@ const steps = [
         <div class="hero-copy">
           <a class="release-pill" href="/reference/changelog">
             <span class="dot" />
-            <span>v3.0.0 文档</span>
+            <span>v3.1.0 文档</span>
             <span class="pill-divider" />
             <span>多账号 · 7 类存储 · MCP</span>
             <DocIcon name="arrow" :size="13" />
@@ -611,8 +611,8 @@ const steps = [
       <div class="release-banner">
         <div>
           <span class="eyebrow">DOCUMENTED VERSION</span>
-          <h2 id="release-title">v3.0.0 文档，对应当前仓库源码。</h2>
-          <p>了解 MCP AI 接入、文件写入保护与新版外观；升级前请先备份数据库与数据目录，并核对迁移和兼容性说明。</p>
+          <h2 id="release-title">v3.1.0 文档，对应当前仓库源码。</h2>
+          <p>查看网页滚动、上传界面和任务中心的更新。升级前请先备份数据库与数据目录，并核对迁移和兼容性说明。</p>
         </div>
         <div class="release-actions">
           <a class="button primary" href="/reference/changelog">

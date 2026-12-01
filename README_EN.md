@@ -7,7 +7,7 @@
 **Self-Hosted Telegram Multi-Account File Transfer, Channel Subscription & Multi-Cloud Archiving Platform**
 
 <p>
-  <a href="https://github.com/hicocos/tg-vault/releases"><img src="https://img.shields.io/badge/release-v3.0.0-326fe8?style=flat-square" alt="Release" /></a>
+  <a href="https://github.com/hicocos/tg-vault/releases"><img src="https://img.shields.io/badge/release-v3.1.0-326fe8?style=flat-square" alt="Release" /></a>
   <a href="https://tgvault.pages.dev/"><img src="https://img.shields.io/badge/docs-tgvault.pages.dev-27a979?style=flat-square" alt="Documentation" /></a>
   <img src="https://img.shields.io/badge/docker-ready-2496ed?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
   <img src="https://img.shields.io/badge/MCP-AI_Agent-6e56cf?style=flat-square" alt="MCP Ready" />

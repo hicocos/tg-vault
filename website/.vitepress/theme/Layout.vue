@@ -186,13 +186,13 @@ onBeforeUnmount(() => {
     <template #nav-bar-content-before>
       <details ref="versionMenuRef" class="version-menu">
         <summary aria-label="版本与发布记录">
-          <span>v3.0.0</span>
+          <span>v3.1.0</span>
           <DocIcon name="chevron-down" :size="13" />
         </summary>
         <div class="version-popover">
           <span class="menu-caption">本文档对应版本</span>
-          <a href="/reference/changelog#v3-0-0" @click="closeVersionMenu">
-            <span>v3.0.0</span>
+          <a href="/reference/changelog#v3-1-0" @click="closeVersionMenu">
+            <span>v3.1.0</span>
             <span class="badge">当前</span>
           </a>
           <a href="https://github.com/hicocos/tg-vault/releases/latest" target="_blank" rel="noopener noreferrer" @click="closeVersionMenu">
@@ -201,6 +201,7 @@ onBeforeUnmount(() => {
           </a>
           <div class="menu-line" />
           <span class="menu-caption">历史更新记录 · 版本演进</span>
+          <a href="/reference/changelog#v3-0-0" @click="closeVersionMenu">v3.0.0 更新记录</a>
           <a href="/reference/changelog#v2-6-0" @click="closeVersionMenu">v2.6.0 更新记录</a>
           <a href="/reference/changelog#v2-5-0" @click="closeVersionMenu">v2.5.0 更新记录</a>
           <a href="/reference/changelog#v2-4-9" @click="closeVersionMenu">v2.4.9 更新记录</a>
@@ -225,7 +226,7 @@ onBeforeUnmount(() => {
       <div class="sidebar-bottom">
         <div class="sidebar-bottom-status">
           <span class="status-dot" />
-          <span>v3.0.0 文档</span>
+          <span>v3.1.0 文档</span>
         </div>
         <small>对应当前仓库源码 · 开源自托管</small>
       </div>
@@ -262,7 +263,7 @@ onBeforeUnmount(() => {
 
     <template #doc-footer-before>
       <div class="article-meta">
-        <span>内容核对：v3.0.0 · TG Vault 中文文档</span>
+        <span>内容核对：v3.1.0 · TG Vault 中文文档</span>
         <div class="article-source-links">
           <a class="article-source" :href="sourceUrl" target="_blank" rel="noopener noreferrer">查看本页源码 ↗</a>
           <a class="reference-source" href="/reference/sources">文档来源与维护</a>

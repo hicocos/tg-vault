@@ -1,3 +1,12 @@
+# v3.1.0
+
+2026-12-02 · [版本差异](https://github.com/hicocos/tg-vault/compare/v3.0.0...v3.1.0)
+
+- 优化 Web 页面加载、触屏滚动和长按操作，调整上传区域在浅色、深色及不同主题下的样式。
+- 任务中心支持按状态筛选和分页加载，并显示各类任务数量。
+- 支持按存储账户浏览文件，预览和缩略图链接使用对应账户。存储设置可查看 OneDrive 和 Google Drive 的 OAuth 回调地址。
+- 从模板创建频道订阅时，遇到重复订阅会保留原有配置。AI 接入页面可从主导航的「管理」打开。
+
 # v3.0.0
 
 2026-11-08 · [GitHub Release](https://github.com/hicocos/tg-vault/releases/tag/v3.0.0)
