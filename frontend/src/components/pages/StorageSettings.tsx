@@ -5,7 +5,6 @@ import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { IndeterminateSpinner } from '../ui/IndeterminateSpinner';
 import { fileApi, type StorageAccount, type StorageConfig, type StorageDeleteImpact, type StorageStats } from '../../services/api';
-import { API_BASE } from '../../services/config';
 import { getProviderMetadata } from '../../services/providerMetadata';
 import { isTrustedOAuthPopupMessage } from '../../services/oauthPopupMessage';
 import { monitorOAuthPopup } from '../../services/oauthPopupFlow';
@@ -13,6 +12,7 @@ import { errorMessage } from '../../services/unknownError';
 import { invalidateSettingsRequests } from '../../services/settingsRequestCache';
 import { formatDateTime } from '../../i18n/format';
 import { formatBytes } from '../../services/formatBytes';
+import { cn } from '../../lib/utils';
 import { SettingsField } from './SettingsPresentation';
 import { LocalStorageLocation } from './LocalStorageLocation';
 import { StorageAccountDetails } from './StorageAccountDetails';
@@ -24,13 +24,15 @@ type StorageTarget = { id: string; name: string; provider: Provider | 'local' };
 const EMPTY_DRAFT = { name: '', url: '', username: '', password: '', rootPath: '/', region: '', bucket: '', accessKeyId: '', accessKeySecret: '', forcePathStyle: false, clientId: '', clientSecret: '', tenantId: 'common', sharedDriveId: '' };
 type DeletePreview = { account: StorageAccount; confirmationToken: string; impact: StorageDeleteImpact };
 
-export function StorageSettings({ config, loadError, storageStats, onReload, onRefreshStats, onOpenTasksForAccount }: {
+export function StorageSettings({ config, loadError, storageStats, onReload, onRefreshStats, onOpenTasksForAccount, onToggleWebdavSecurity, savingWebdavSecurity }: {
     config: StorageConfig | null;
     loadError: string | null;
     storageStats?: StorageStats | null;
     onReload: () => Promise<StorageConfig>;
     onRefreshStats?: (accountId: string | null) => Promise<void>;
     onOpenTasksForAccount?: (accountId: string) => void;
+    onToggleWebdavSecurity: () => Promise<void>;
+    savingWebdavSecurity: boolean;
 }) {
     const { t, i18n } = useTranslation();
     const [addOpen, setAddOpen] = useState(false);
@@ -63,6 +65,9 @@ export function StorageSettings({ config, loadError, storageStats, onReload, onR
         ...visibleAccounts.filter(account => account.id !== config?.activeAccountId),
     ];
     const isOAuth = provider === 'google_drive' || provider === 'onedrive';
+    const callbackUrl = provider === 'onedrive' ? config?.redirectUri : config?.googleDriveRedirectUri;
+    const allowUnsafeWebdav = config?.allowUnsafeWebdavEndpoints ?? false;
+    const addBusy = saving || (provider === 'webdav' && savingWebdavSecurity);
     const mutationBusy = saving || actionBusy || deletingId !== null;
     const selectedMetadata = getProviderMetadata(provider);
 
@@ -82,11 +87,11 @@ export function StorageSettings({ config, loadError, storageStats, onReload, onR
         finally { setRefreshing(false); }
     };
     const closeAdd = () => {
-        if (saving) return;
+        if (addBusy) return;
         setAddOpen(false); setProvider(null); setDraft(EMPTY_DRAFT); setFormError(null);
     };
     const submit = async () => {
-        if (!provider || saving) return;
+        if (!provider || addBusy || (isOAuth && !callbackUrl)) return;
         setSaving(true); setFormError(null);
         if (provider === 'onedrive' || provider === 'google_drive') {
             const oauthProvider = provider;
@@ -249,10 +254,10 @@ export function StorageSettings({ config, loadError, storageStats, onReload, onR
             <details className="tv-panel st-capacity"><summary><HardDrive size={18} aria-hidden="true" />{t('storageSettings.capacity')}<ChevronDown size={16} aria-hidden="true" /></summary><div>{storageStats ? <><dl><div><dt>{t('storageSettings.serverDisk')}</dt><dd>{storageStats.server.used} / {storageStats.server.total}</dd><small>{t('storageSettings.freeSpace', { size: storageStats.server.free })}</small></div><div><dt>{t('storageSettings.indexedFiles')}</dt><dd>{storageStats.tgvault.used}</dd><small>{t('files.ui.storage.fileCount', { count: storageStats.tgvault.fileCount })}</small></div></dl><p>{t('storageSettings.capacityHint')}</p></> : <p>{t('storageSettings.noCapacity')}</p>}</div></details>
             <a className="st-guide-link" href="https://tgvault.pages.dev/storage/" target="_blank" rel="noopener noreferrer"><BookOpen size={17} aria-hidden="true" />{t('storageSettings.guide')}<ArrowRight size={15} aria-hidden="true" /></a>
         </>}
-        {addOpen && <Dialog open onClose={closeAdd} labelledBy="st-add-title" describedBy="st-add-description" closeOnEscape={!saving} closeOnBackdrop={!saving} className="st-sheet st-add-sheet">
-            <header className="st-sheet-header"><div><h2 id="st-add-title">{provider ? t('storageSettings.connectProvider', { provider: selectedMetadata.label }) : t('storageSettings.add')}</h2><p id="st-add-description">{t(provider ? isOAuth ? 'storageSettings.oauthDescription' : 'storageSettings.connectionDescription' : 'storageSettings.chooseDescription')}</p></div><Button size="icon" variant="ghost" disabled={saving} aria-label={t('storageSettings.close')} onClick={closeAdd}><X size={20} aria-hidden="true" /></Button></header>
+        {addOpen && <Dialog open onClose={closeAdd} labelledBy="st-add-title" describedBy="st-add-description" closeOnEscape={!addBusy} closeOnBackdrop={!addBusy} className="st-sheet st-add-sheet">
+            <header className="st-sheet-header"><div><h2 id="st-add-title">{provider ? t('storageSettings.connectProvider', { provider: selectedMetadata.label }) : t('storageSettings.add')}</h2><p id="st-add-description">{t(provider ? isOAuth ? 'storageSettings.oauthDescription' : 'storageSettings.connectionDescription' : 'storageSettings.chooseDescription')}</p></div><Button size="icon" variant="ghost" disabled={addBusy} aria-label={t('storageSettings.close')} onClick={closeAdd}><X size={20} aria-hidden="true" /></Button></header>
             {!provider ? <div className="st-sheet-body"><div className="st-provider-picker">{PROVIDERS.map(value => { const metadata = getProviderMetadata(value); const Icon = metadata.icon; return <button type="button" key={value} onClick={() => { setProvider(value); setFormError(null); setDraft(EMPTY_DRAFT); }}><span className="st-provider-icon"><Icon size={23} aria-hidden="true" /></span><span><strong>{metadata.label}</strong><small>{t(`storageSettings.providers.${value}`)}</small></span><ArrowRight size={17} aria-hidden="true" /></button>; })}</div><p className="st-privacy"><ShieldCheck size={16} aria-hidden="true" />{t('storageSettings.privacy')}</p></div> : <form onSubmit={event => { event.preventDefault(); void submit(); }}>
-                <div className="st-form-scroll"><fieldset disabled={saving}>
+                <div className="st-form-scroll"><fieldset disabled={addBusy}>
                     <div className="st-sheet-body">
                         <Button type="button" variant="ghost" className="st-change-type" onClick={() => { setProvider(null); setDraft(EMPTY_DRAFT); setFormError(null); }}><ArrowLeft size={16} aria-hidden="true" />{t('storageSettings.changeType')}</Button>
                         <SettingsField label={t(isOAuth ? 'storageSettings.optionalName' : 'storageSettings.name')}><input name="name" value={draft.name} maxLength={100} required={!isOAuth} placeholder={t('storageSettings.namePlaceholder')} onChange={event => setDraft(previous => ({ ...previous, name: event.target.value }))} autoComplete="off" /></SettingsField>
@@ -262,6 +267,26 @@ export function StorageSettings({ config, loadError, storageStats, onReload, onR
                             {provider === 'onedrive' ? <SettingsField label={t('storageSettings.tenant')}><input name="tenantId" value={draft.tenantId} onChange={event => setDraft(previous => ({ ...previous, tenantId: event.target.value }))} autoCapitalize="none" spellCheck={false} /><span className="st-field-help">{t('storageSettings.tenantHint')}</span></SettingsField> : <SettingsField label={t('storageSettings.sharedDrive')}><input name="sharedDriveId" value={draft.sharedDriveId} onChange={event => setDraft(previous => ({ ...previous, sharedDriveId: event.target.value }))} autoCapitalize="none" spellCheck={false} /><span className="st-field-help">{t('storageSettings.sharedDriveHint')}</span></SettingsField>}
                         </> : <>
                             {provider !== 'aliyun_oss' && <SettingsField label={t(provider === 's3' ? 'storageSettings.endpoint' : 'storageSettings.address')}><input name="url" type="url" required value={draft.url} placeholder={provider === 's3' ? 'https://s3.example.com' : provider === 'openlist' ? 'https://openlist.example.com' : 'https://dav.example.com/dav/'} onChange={event => setDraft(previous => ({ ...previous, url: event.target.value }))} autoCapitalize="none" spellCheck={false} autoComplete="off" /></SettingsField>}
+                            {provider === 'webdav' && <div className="st-webdav-security">
+                                <div>
+                                    <p id="st-webdav-security-label" className="font-medium">{t('settings.cards.security.unsafeWebdav.title')}</p>
+                                    <p id="st-webdav-security-scope" className="st-field-help">{t('storageSettings.webdavSecurityScope')}</p>
+                                    <p id="st-webdav-security-risk" className="st-field-help">{t('settings.cards.security.unsafeWebdav.description')}</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={allowUnsafeWebdav}
+                                    aria-labelledby="st-webdav-security-label"
+                                    aria-describedby="st-webdav-security-scope st-webdav-security-risk"
+                                    onClick={() => void onToggleWebdavSecurity()}
+                                    className="settings-switch-target disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                    <span aria-hidden="true" className={cn('settings-switch-track', allowUnsafeWebdav ? 'border-destructive bg-destructive' : 'border-border bg-muted')}>
+                                        <span className={cn('settings-switch-thumb absolute left-0.5 top-0.5 h-[22px] w-[22px] rounded-full shadow-sm motion-safe:transition-transform', allowUnsafeWebdav && 'translate-x-5')} />
+                                    </span>
+                                </button>
+                            </div>}
                             {(provider === 's3' || provider === 'aliyun_oss') ? <>
                                 <div className="st-form-grid"><SettingsField label={t('storageSettings.region')}><input name="region" required value={draft.region} placeholder={provider === 'aliyun_oss' ? 'oss-cn-hangzhou' : 'us-east-1'} onChange={event => setDraft(previous => ({ ...previous, region: event.target.value }))} autoCapitalize="none" spellCheck={false} /></SettingsField><SettingsField label={t('storageSettings.bucket')}><input name="bucket" required value={draft.bucket} onChange={event => setDraft(previous => ({ ...previous, bucket: event.target.value }))} autoCapitalize="none" spellCheck={false} /></SettingsField></div>
                                 <SettingsField label="AccessKey ID"><input name="accessKeyId" required value={draft.accessKeyId} onChange={event => setDraft(previous => ({ ...previous, accessKeyId: event.target.value }))} autoComplete="off" autoCapitalize="none" spellCheck={false} /></SettingsField><SettingsField label="AccessKey Secret"><input name="accessKeySecret" required type="password" value={draft.accessKeySecret} onChange={event => setDraft(previous => ({ ...previous, accessKeySecret: event.target.value }))} autoComplete="new-password" /></SettingsField>
@@ -271,13 +296,14 @@ export function StorageSettings({ config, loadError, storageStats, onReload, onR
                                 <SettingsField label={t(provider === 'webdav' ? 'storageSettings.optionalUsername' : 'storageSettings.username')}><input name="username" required={provider === 'openlist'} value={draft.username} onChange={event => setDraft(previous => ({ ...previous, username: event.target.value }))} autoComplete="username" autoCapitalize="none" spellCheck={false} /></SettingsField><SettingsField label={t(provider === 'webdav' ? 'storageSettings.optionalPassword' : 'storageSettings.password')}><input name="password" required={provider === 'openlist'} type="password" value={draft.password} onChange={event => setDraft(previous => ({ ...previous, password: event.target.value }))} autoComplete="new-password" /></SettingsField>
                             </>}
                         </>}
-                        <details className="st-setup-help"><summary><BookOpen size={16} aria-hidden="true" />{t('storageSettings.setupHelp')}<ChevronDown size={15} aria-hidden="true" /></summary><div>{isOAuth ? <><p>{t(provider === 'onedrive' ? 'storageSettings.oneDriveGuide' : 'storageSettings.googleGuide')}</p><a href={provider === 'onedrive' ? 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade' : 'https://console.cloud.google.com/apis/credentials'} target="_blank" rel="noopener noreferrer">{t('storageSettings.openConsole')}<ArrowRight size={14} aria-hidden="true" /></a><p>{t('storageSettings.callback')}</p><code>{provider === 'onedrive' ? config?.redirectUri || `${API_BASE || window.location.origin}/api/storage/onedrive/callback` : config?.googleDriveRedirectUri || `${window.location.origin}/api/storage/google-drive/callback`}</code></> : <p>{t(`storageSettings.setup.${provider}`)}</p>}<a href="https://tgvault.pages.dev/storage/" target="_blank" rel="noopener noreferrer">{t('storageSettings.guide')}<ArrowRight size={14} aria-hidden="true" /></a></div></details>
+                        {isOAuth && !callbackUrl && <p className="st-notice is-error" role="status">{t('storageSettings.callbackUnavailable')}</p>}
+                        <details className="st-setup-help"><summary><BookOpen size={16} aria-hidden="true" />{t('storageSettings.setupHelp')}<ChevronDown size={15} aria-hidden="true" /></summary><div>{isOAuth ? <><p>{t(provider === 'onedrive' ? 'storageSettings.oneDriveGuide' : 'storageSettings.googleGuide')}</p><a href={provider === 'onedrive' ? 'https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade' : 'https://console.cloud.google.com/apis/credentials'} target="_blank" rel="noopener noreferrer">{t('storageSettings.openConsole')}<ArrowRight size={14} aria-hidden="true" /></a>{callbackUrl && <><p>{t('storageSettings.callback')}</p><code>{callbackUrl}</code></>}</> : <p>{t(`storageSettings.setup.${provider}`)}</p>}<a href="https://tgvault.pages.dev/storage/" target="_blank" rel="noopener noreferrer">{t('storageSettings.guide')}<ArrowRight size={14} aria-hidden="true" /></a></div></details>
                         <p className="st-privacy"><ShieldCheck size={16} aria-hidden="true" />{t(isOAuth ? 'storageSettings.oauthDefaultHint' : 'storageSettings.addDefaultHint')}</p>
                     </div>
                 </fieldset></div>
                 {formError && <div className="st-notice st-authorization-status is-error" role="alert">{formError}</div>}
                 {saving && isOAuth && <div className="st-notice st-authorization-status" role="status"><span>{t('storageSettings.waitingAuthorization')}</span><Button type="button" variant="outline" onClick={() => { oauthCleanup.current?.(); oauthPopup.current?.close(); oauthPopup.current = null; setSaving(false); setFormError(t('storageSettings.authorizationCancelled')); }}>{t('storageSettings.cancelAuthorization')}</Button></div>}
-                <footer className="st-sheet-footer"><Button type="button" variant="outline" disabled={saving} onClick={closeAdd}>{t('storageSettings.cancel')}</Button><Button type="submit" disabled={saving}>{saving ? <IndeterminateSpinner label={t(isOAuth ? 'storageSettings.authorizing' : 'storageSettings.connecting')} size="sm" /> : isOAuth ? <ArrowRight size={17} aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}{t(saving ? isOAuth ? 'storageSettings.authorizing' : 'storageSettings.connecting' : isOAuth ? 'storageSettings.authorize' : 'storageSettings.connect')}</Button></footer>
+                <footer className="st-sheet-footer"><Button type="button" variant="outline" disabled={addBusy} onClick={closeAdd}>{t('storageSettings.cancel')}</Button><Button type="submit" disabled={addBusy || (isOAuth && !callbackUrl)}>{saving ? <IndeterminateSpinner label={t(isOAuth ? 'storageSettings.authorizing' : 'storageSettings.connecting')} size="sm" /> : isOAuth ? <ArrowRight size={17} aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}{t(saving ? isOAuth ? 'storageSettings.authorizing' : 'storageSettings.connecting' : isOAuth ? 'storageSettings.authorize' : 'storageSettings.connect')}</Button></footer>
             </form>}
         </Dialog>}
         {switchTarget && <Dialog open onClose={() => { if (!actionBusy) setSwitchTarget(null); }} labelledBy="st-switch-title" closeOnEscape={!actionBusy} closeOnBackdrop={!actionBusy} className="st-sheet st-confirm-sheet"><header className="st-sheet-header"><h2 id="st-switch-title">{t('storageSettings.switchTitle')}</h2><Button size="icon" variant="ghost" disabled={actionBusy} aria-label={t('storageSettings.close')} onClick={() => setSwitchTarget(null)}><X size={20} aria-hidden="true" /></Button></header><div className="st-sheet-body"><dl className="st-switch-preview"><div><dt>{t('storageSettings.from')}</dt><dd>{defaultName}</dd></div><ArrowRight size={18} aria-hidden="true" /><div><dt>{t('storageSettings.to')}</dt><dd>{switchTarget.name}</dd></div></dl><p>{t('storageSettings.switchHint')}</p>{actionError && <p className="st-notice is-error" role="alert">{actionError}</p>}</div><footer className="st-sheet-footer"><Button variant="outline" disabled={actionBusy} onClick={() => setSwitchTarget(null)}>{t('storageSettings.cancel')}</Button><Button disabled={actionBusy} onClick={() => void switchDefault()}>{t(actionBusy ? 'storageSettings.switching' : 'storageSettings.confirmSwitch')}</Button></footer></Dialog>}

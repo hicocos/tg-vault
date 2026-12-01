@@ -4,7 +4,7 @@
 .settings-page__header { justify-content: flex-start; align-items: center; gap: 12px; }
 .settings-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border: 1px solid hsl(var(--border)); border-radius: var(--tv-radius-control); color: hsl(var(--primary)); background: hsl(var(--accent) / .5); }
 .settings-page__header > .settings-icon { width: 40px; height: 40px; }
-.settings-nav { display: flex; flex-wrap: nowrap; gap: 4px; width: 100%; max-width: 100%; margin-bottom: 20px; padding: 5px; overflow-x: auto; overscroll-behavior-inline: contain; touch-action: pan-x; border: 1px solid hsl(var(--border)); border-radius: var(--tv-radius-panel); background: hsl(var(--secondary)); scrollbar-width: thin; scrollbar-color: hsl(var(--border)) transparent; }
+.settings-nav { display: flex; flex-wrap: nowrap; gap: 4px; width: 100%; max-width: 100%; margin-bottom: 20px; padding: 5px; overflow-x: auto; overscroll-behavior-inline: contain; border: 1px solid hsl(var(--border)); border-radius: var(--tv-radius-panel); background: hsl(var(--secondary)); scrollbar-width: thin; scrollbar-color: hsl(var(--border)) transparent; }
 .settings-nav__item { flex: 1 0 auto; min-height: 38px; white-space: nowrap; color: hsl(var(--muted-foreground)); }
 .settings-nav__item[aria-current='page'] { color: hsl(var(--accent-foreground)); background: hsl(var(--accent)); border-color: hsl(var(--primary) / .18); }
 .settings-group, .settings-workspace__main { display: grid; gap: 18px; min-width: 0; align-content: start; }

@@ -25,13 +25,25 @@
 .mcp-actions, .mcp-pagination { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .mcp-pagination { justify-content: flex-end; font-size: .8rem; }
 .mcp-pagination > span { margin-right: auto; color: hsl(var(--muted-foreground)); }
+.mcp-audit-section .settings-section__header--actions { flex-wrap: wrap; }
+.mcp-audit-toolbar { margin-inline-start: auto; justify-content: flex-end; }
 .mcp-audit-scroll { overflow-x: auto; }
 .mcp-audit { border-collapse: collapse; width: 100%; min-width: 44rem; font-size: .8rem; text-align: left; }
 .mcp-audit th, .mcp-audit td { padding: .75rem .6rem; border-bottom: 1px solid hsl(var(--border)); vertical-align: top; }
 .mcp-audit th { color: hsl(var(--muted-foreground)); font-weight: 500; white-space: nowrap; }
 .mcp-audit td { overflow-wrap: anywhere; max-width: 16rem; }
-.mcp-audit td:first-child { white-space: nowrap; }
+.mcp-audit time { white-space: nowrap; }
 .mcp-audit small { display: block; color: hsl(var(--muted-foreground)); margin-top: .25rem; }
+.mcp-audit .mcp-audit-action { width: 1%; padding: .35rem .5rem; vertical-align: middle; }
+@media (max-width: 760px) {
+    .mcp-audit-scroll { container-type: inline-size; }
+    .mcp-audit { table-layout: fixed; }
+    .mcp-audit .mcp-audit-action { width: 60px; }
+    .mcp-audit-time { width: 8rem; }
+    .mcp-audit-client { width: clamp(3rem, calc(100cqw - 60px - 8rem), 13rem); }
+    .mcp-audit time { white-space: normal; }
+    .mcp-audit-action .tv-btn-icon { width: 44px; min-height: 44px; }
+}
 .mcp-dialog { width: min(42rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: hidden; display: flex; flex-direction: column; background: hsl(var(--background)); }
 .mcp-dialog > header, .mcp-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: 1rem 1.25rem; flex-shrink: 0; }
 .mcp-dialog > header { border-bottom: 1px solid hsl(var(--border)); }

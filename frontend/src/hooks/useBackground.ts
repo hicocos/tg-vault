@@ -9,7 +9,14 @@ function read(): BackgroundTheme {
         return localStorage.getItem(key) === 'glass' ? 'glass' : 'simple';
     } catch { return 'simple'; }
 }
-function apply(value: BackgroundTheme) { document.documentElement.dataset.background = value; }
+function apply(value: BackgroundTheme) {
+    if (document.documentElement.dataset.background === value) return;
+    document.documentElement.dataset.background = value;
+    if (value === 'glass') {
+        void import('../lib/liquidGlass').then(module => module.initializeLiquidGlass())
+            .catch(error => console.error('加载玻璃主题光效失败:', error));
+    }
+}
 export function initializeBackground() { apply(read()); }
 export function useBackground() {
     const [background, setValue] = useState<BackgroundTheme>(read);

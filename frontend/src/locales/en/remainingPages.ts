@@ -537,6 +537,7 @@ export const remainingPages = {
       "connectionSettings": "Telegram connection settings", "destination": "Storage destination", "followGlobal": "Follow system default storage", "local": "Local server storage",
       "destinationHint": "A fixed destination does not follow system storage changes. Changes apply only to future sync jobs.", "destinationMissing": "Original storage unavailable; choose another destination",
       "folder": "Destination folder", "folderPlaceholder": "Leave blank for default category folders", "folderHint": "Use a relative storage path, such as telegram/channel. Leave blank to use default category rules.",
+      "useTemplate": "Use as template", "templateHint": "Using settings from {{name}}. Enter a new channel address.", "duplicateSource": "This recipient already subscribes to this channel. Choose another channel. The existing subscription was not changed.",
       "filter": "Ad filtering mode", "createHint": "Syncs new messages only. Existing subscriptions resume from their saved position, without fetching history.",
       "editHint": "Changes the destination and filters only. Sync progress and saved files stay unchanged.",
       "loadFailed": "Could not load subscription options", "saveFailed": "Could not save subscription settings", "currentDestination": "Save to: {{destination}} · {{folder}}"

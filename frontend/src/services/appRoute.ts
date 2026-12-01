@@ -1,4 +1,4 @@
-import type { SettingsSectionId } from '../components/pages/settingsSections';
+import { SETTINGS_SECTIONS, type SettingsSectionId } from '../components/pages/settingsSections';
 
 export type FileCategory = 'all' | 'media' | 'image' | 'video' | 'audio' | 'document' | 'favorites';
 
@@ -6,9 +6,10 @@ export type AppRoute =
     | { kind: 'about'; needsReplace: boolean }
     | { kind: 'upload'; needsReplace: boolean }
     | { kind: 'downloads'; needsReplace: boolean }
-    | { kind: 'files'; category: FileCategory; folder: string | null; query: string; needsReplace: boolean }
+    | { kind: 'files'; category: FileCategory; folder: string | null; query: string; storage: string | null; needsReplace: boolean }
     | { kind: 'tasks'; accountId: string | null; needsReplace: boolean }
     | { kind: 'subscriptions'; needsReplace: boolean }
+    | { kind: 'mcp'; needsReplace: boolean }
     | { kind: 'settings'; section: SettingsSectionId; needsReplace: boolean };
 
 const CATEGORY_PATHS: Record<FileCategory, string> = {
@@ -22,11 +23,14 @@ const CATEGORY_PATHS: Record<FileCategory, string> = {
     favorites: '/files/favorites',
 };
 
-const PATH_CATEGORIES = new Map(Object.entries(CATEGORY_PATHS).map(([category, path]) => [path, category as FileCategory]));
-const SETTINGS_SECTIONS = new Set<SettingsSectionId>(['general', 'security', 'telegram', 'storage', 'mcp', 'maintenance']);
+export function isFileCategory(category: string): category is FileCategory {
+    return Object.hasOwn(CATEGORY_PATHS, category);
+}
 
-function filesRoute(category: FileCategory = 'all', folder: string | null = null, query = '', needsReplace = false): AppRoute {
-    return { kind: 'files', category, folder, query, needsReplace };
+const PATH_CATEGORIES = new Map(Object.entries(CATEGORY_PATHS).map(([category, path]) => [path, category as FileCategory]));
+
+function filesRoute(category: FileCategory, folder: string | null, query: string, storage: string | null): AppRoute {
+    return { kind: 'files', category, folder, query, storage, needsReplace: false };
 }
 
 export function parseAppRoute(location: Pick<Location, 'pathname' | 'search'>): AppRoute {
@@ -38,16 +42,19 @@ export function parseAppRoute(location: Pick<Location, 'pathname' | 'search'>): 
     const category = PATH_CATEGORIES.get(pathname);
     if (category) {
         const params = new URLSearchParams(location.search);
-        return filesRoute(category, params.get('folder'), params.get('q') || '');
+        return filesRoute(category, params.get('folder'), params.get('q') || '', params.get('storage'));
     }
     if (pathname === '/tasks') {
         const params = new URLSearchParams(location.search);
         return { kind: 'tasks', accountId: params.get('accountId'), needsReplace: false };
     }
     if (pathname === '/subscriptions') return { kind: 'subscriptions', needsReplace: false };
+    if (pathname === '/ai-access' || pathname === '/settings/mcp') {
+        return { kind: 'mcp', needsReplace: pathname === '/settings/mcp' };
+    }
     if (pathname.startsWith('/settings/')) {
-        const section = pathname.slice('/settings/'.length) as SettingsSectionId;
-        if (SETTINGS_SECTIONS.has(section)) return { kind: 'settings', section, needsReplace: false };
+        const section = SETTINGS_SECTIONS.find(item => item.id === pathname.slice('/settings/'.length));
+        if (section) return { kind: 'settings', section: section.id, needsReplace: false };
     }
     return { kind: 'upload', needsReplace: true };
 }
@@ -64,22 +71,25 @@ export function appRouteHref(route: AppRoute): string {
     }
     if (route.kind === 'settings') return `/settings/${route.section}`;
     if (route.kind === 'subscriptions') return '/subscriptions';
+    if (route.kind === 'mcp') return '/ai-access';
     const params = new URLSearchParams();
     if (route.folder) params.set('folder', route.folder);
     if (route.query) params.set('q', route.query);
+    if (route.storage) params.set('storage', route.storage);
     const search = params.toString();
     return `${CATEGORY_PATHS[route.category]}${search ? `?${search}` : ''}`;
 }
 
-export function routeForCategory(category: string, options: { folder?: string | null; query?: string } = {}): AppRoute {
+export function routeForCategory(category: string, options: { folder?: string | null; query?: string; storage?: string | null } = {}): AppRoute {
     if (category === 'about') return { kind: 'about', needsReplace: false };
     if (category === 'upload') return { kind: 'upload', needsReplace: false };
     if (category === 'downloads') return { kind: 'downloads', needsReplace: false };
     if (category === 'tasks') return { kind: 'tasks', accountId: null, needsReplace: false };
     if (category === 'subscriptions') return { kind: 'subscriptions', needsReplace: false };
+    if (category === 'mcp') return { kind: 'mcp', needsReplace: false };
     if (category === 'settings') return routeForSettings('general');
-    const safeCategory = Object.hasOwn(CATEGORY_PATHS, category) ? category as FileCategory : 'all';
-    return filesRoute(safeCategory, options.folder ?? null, options.query ?? '');
+    const safeCategory = isFileCategory(category) ? category : 'all';
+    return filesRoute(safeCategory, options.folder ?? null, options.query ?? '', options.storage ?? null);
 }
 
 export function routeForSettings(section: SettingsSectionId): AppRoute {

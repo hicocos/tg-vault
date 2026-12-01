@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 import { createPortal } from "react-dom";
-import { Palette, Globe, Cloud, Database, CheckCircle, Trash2, Network, Shield, ShieldAlert, ShieldCheck, ExternalLink, KeyRound, CircleHelp, XCircle, RefreshCw, Gauge, Copy, X } from "../ui/icons";
+import { Palette, Globe, Cloud, Database, CheckCircle, Trash2, Shield, ShieldAlert, ShieldCheck, ExternalLink, KeyRound, CircleHelp, XCircle, RefreshCw, Gauge, Copy, X } from "../ui/icons";
 import { Button } from "../ui/Button";
 import { LanguageToggle } from "../ui/LanguageToggle";
 import { cn } from "../../lib/utils";
@@ -21,7 +21,6 @@ import { TelegramUserAccountsPanel } from "./TelegramUserAccountsPanel";
 import { StorageSettings } from './StorageSettings';
 import { SettingsField, SettingsFormLayout, SettingsRow, SettingsSection, SettingsWorkspace } from "./SettingsPresentation";
 import { QbittorrentSettings } from './QbittorrentSettings';
-import { McpSettings } from './McpSettings';
 
 interface SettingsPageProps {
     storageStats?: StorageStats | null;
@@ -710,7 +709,6 @@ export const SettingsPage = ({ storageStats, onSignedOut, onOpenTasksForAccount,
                 ))}
             </nav>
 
-            {activeSection === 'mcp' && <McpSettings />}
             {activeSection === 'general' && <SettingsWorkspace guide={null} className="settings-workspace--general">
             {/* General Section: Language & Theme */}
             <div className="tv-panel settings-section">
@@ -883,41 +881,6 @@ export const SettingsPage = ({ storageStats, onSignedOut, onOpenTasksForAccount,
                         </motion.div>
                     )}
                 </AnimatePresence>
-            </SettingsSection>
-            {/* i18n source: 网络与存储安全 */}
-            <SettingsSection title={t('settings.security.networkTitle')}>
-                <div className={cn("p-4 sm:p-5", config?.allowUnsafeWebdavEndpoints && "bg-destructive/[0.035]")}>
-                    <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex min-w-0 items-start gap-3">
-                            <div className={cn("rounded-[7px] p-2", config?.allowUnsafeWebdavEndpoints ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>
-                                <Network className="h-4 w-4" />
-                            </div>
-                            <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <p className="text-[13px] font-medium">{t('settings.cards.security.unsafeWebdav.title')}</p>
-                                    <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", config?.allowUnsafeWebdavEndpoints ? "bg-destructive/10 text-destructive" : "bg-muted text-muted-foreground")}>
-                                        {t(config?.allowUnsafeWebdavEndpoints ? 'settings.cards.security.unsafeWebdav.highRisk' : 'settings.cards.security.unsafeWebdav.recommendedOff')}
-                                    </span>
-                                </div>
-                                <p className="mt-1 max-w-2xl text-[12px] leading-5 text-muted-foreground">{t('settings.cards.security.unsafeWebdav.description')}</p>
-                            </div>
-                        </div>
-                        <button
-                            type="button"
-                            role="switch"
-                            aria-checked={!!config?.allowUnsafeWebdavEndpoints}
-                            aria-label={t('settings.cards.security.unsafeWebdav.title')}
-                            onClick={handleUnsafeWebdavToggle}
-                            disabled={!config || isSavingWebdavSecurity}
-                            className="settings-switch-target disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                            <span aria-hidden="true" className={cn("settings-switch-track", config?.allowUnsafeWebdavEndpoints ? "border-destructive bg-destructive" : "border-border bg-muted")}>
-                                <span className={cn("settings-switch-thumb absolute left-0 top-0.5 h-[22px] w-[22px] rounded-full shadow-sm transition-transform", config?.allowUnsafeWebdavEndpoints ? "translate-x-6" : "translate-x-0.5")} />
-                            </span>
-                            <span className="sr-only">{t(isSavingWebdavSecurity ? 'settings.cards.security.unsafeWebdav.saving' : config?.allowUnsafeWebdavEndpoints ? 'settings.cards.security.unsafeWebdav.enabled' : 'settings.cards.security.unsafeWebdav.disabled')}</span>
-                        </button>
-                    </div>
-                </div>
             </SettingsSection>
             </SettingsWorkspace>}
 
@@ -1201,7 +1164,16 @@ export const SettingsPage = ({ storageStats, onSignedOut, onOpenTasksForAccount,
             </SettingsSection>
             </div>}
 
-            {activeSection === 'storage' && <StorageSettings config={config} loadError={storageLoadError} storageStats={storageStats} onReload={reloadStorageConfig} onRefreshStats={onStorageStatsRefresh} onOpenTasksForAccount={onOpenTasksForAccount} />}
+            {activeSection === 'storage' && <StorageSettings
+                config={config}
+                loadError={storageLoadError}
+                storageStats={storageStats}
+                onReload={reloadStorageConfig}
+                onRefreshStats={onStorageStatsRefresh}
+                onOpenTasksForAccount={onOpenTasksForAccount}
+                onToggleWebdavSecurity={handleUnsafeWebdavToggle}
+                savingWebdavSecurity={isSavingWebdavSecurity}
+            />}
 
         </motion.div>
     );

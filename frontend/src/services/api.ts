@@ -64,6 +64,7 @@ import type {
 export type * from './apiTypes';
 
 const getHeaders = getApiHeaders;
+const storageQuery = (storage?: string) => storage ? `?storage=${encodeURIComponent(storage)}` : '';
 
 async function postStorageAccount<T>(path: string, body: unknown, providerLabel: string): Promise<T> {
     const controller = new AbortController();
@@ -112,6 +113,7 @@ class FileAPI {
     }
     async getFilesPage(options: FileQueryOptions = {}): Promise<FilesPage> {
         const params = new URLSearchParams({ page: 'cursor', limit: String(options.limit ?? 200) });
+        if (options.storage) params.set('storage', options.storage);
         if (options.cursor) params.set('cursor', options.cursor);
         if (options.q?.trim()) params.set('q', options.q.trim());
         if (options.type) params.set('type', options.type);
@@ -130,6 +132,7 @@ class FileAPI {
 
     async getFolderAggregations(options: Omit<FileQueryOptions, 'cursor' | 'folder'> = {}): Promise<FolderAggregation[]> {
         const params = new URLSearchParams();
+        if (options.storage) params.set('storage', options.storage);
         if (options.q?.trim()) params.set('q', options.q.trim());
         if (options.type) params.set('type', options.type);
         if (options.favorite !== undefined) params.set('favorite', String(options.favorite));
@@ -161,8 +164,8 @@ class FileAPI {
         return response.json();
     }
 
-    async getMediaStatus(fileId: string): Promise<MediaStatus> {
-        const response = await apiRequest(`${API_BASE}/api/files/${fileId}/media-status`, {
+    async getMediaStatus(fileId: string, storage?: string): Promise<MediaStatus> {
+        const response = await apiRequest(`${API_BASE}/api/files/${fileId}/media-status${storageQuery(storage)}`, {
             credentials: 'include',
             headers: getHeaders(),
             classifyErrors: false,
@@ -271,8 +274,8 @@ class FileAPI {
         return response.json();
     }
 
-    async createSubscription(input: TelegramSubscriptionCreate): Promise<TelegramSubscription> {
-        const response = await apiRequest(`${API_BASE}/api/subscriptions`, {
+    async createSubscription({ createOnly, ...input }: TelegramSubscriptionCreate): Promise<TelegramSubscription> {
+        const response = await apiRequest(`${API_BASE}/api/subscriptions${createOnly ? '/from-template' : ''}`, {
             credentials: 'include', method: 'POST', headers: getHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(input),
         });
         if (!response.ok) throw await apiActionErrorFromResponse(response, tr('subscriptionCenter.editor.saveFailed'));
@@ -638,8 +641,8 @@ class FileAPI {
     }
 
     // 获取下载 URL (直接链接或签名链接)
-    async getDownloadLink(id: string): Promise<string> {
-        const response = await apiRequest(`${API_BASE}/api/files/${id}/download-url`, {
+    async getDownloadLink(id: string, storage?: string): Promise<string> {
+        const response = await apiRequest(`${API_BASE}/api/files/${id}/download-url${storageQuery(storage)}`, {
             credentials: 'include',
             headers: getHeaders(),
         });
@@ -652,16 +655,17 @@ class FileAPI {
         return data.url;
     }
 
-    async getOriginalFileLink(id: string): Promise<string> {
-        const response = await apiRequest(`${API_BASE}/api/files/${id}/original`, { credentials: 'include', headers: getHeaders(), redirect: 'manual', acceptedStatuses: [301, 302, 303, 307, 308] });
+    async getOriginalFileLink(id: string, storage?: string): Promise<string> {
+        const url = `${API_BASE}/api/files/${id}/original${storageQuery(storage)}`;
+        const response = await apiRequest(url, { credentials: 'include', headers: getHeaders(), redirect: 'manual', acceptedStatuses: [301, 302, 303, 307, 308] });
         if (!response.ok && response.type !== 'opaqueredirect') throw await apiActionErrorFromResponse(response, tr('errors.services.files.openOriginalFailed'));
-        return response.headers.get('Location') || `${API_BASE}/api/files/${id}/original`;
+        return response.headers.get('Location') || url;
     }
 
     // 安全下载文件（使用直接链接，不经过 Blob 缓冲）
-    async downloadFile(id: string, fileName: string): Promise<void> {
+    async downloadFile(id: string, fileName: string, storage?: string): Promise<void> {
         try {
-            const url = await this.getDownloadLink(id);
+            const url = await this.getDownloadLink(id, storage);
 
             const link = document.createElement('a');
             link.href = url;

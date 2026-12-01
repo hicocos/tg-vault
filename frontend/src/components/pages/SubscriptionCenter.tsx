@@ -2,7 +2,7 @@ import './subscriptions-audit.css';
 import { formatDateTime } from '../../i18n/format';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertCircle, Ban, CheckCircle2, ChevronDown, Filter, Gauge, ListFilter, Plus, RefreshCw, ShieldCheck, Trash2 } from "../ui/icons";
+import { AlertCircle, Ban, CheckCircle2, ChevronDown, Copy, Filter, Gauge, ListFilter, Plus, RefreshCw, ShieldCheck, Trash2 } from "../ui/icons";
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import fileApi from '../../services/api';
@@ -98,7 +98,7 @@ export function SubscriptionCenter({ onUnauthorized }: SubscriptionCenterProps) 
     const [saving, setSaving] = useState(false);
     const mutationLock = useRef(false);
     const [deleteTarget, setDeleteTarget] = useState<TelegramSubscription | null>(null);
-    const [editor, setEditor] = useState<{ target: TelegramSubscription | null } | null>(null);
+    const [editor, setEditor] = useState<{ target: TelegramSubscription | null; template?: TelegramSubscription } | null>(null);
     const [error, setError] = useState<string | null>(null);
     const selected = subscriptions.find(item => item.id === selectedId) || null;
 
@@ -326,7 +326,11 @@ export function SubscriptionCenter({ onUnauthorized }: SubscriptionCenterProps) 
                             {subscriptions.map(item => <button key={item.id} type="button" disabled={saving || directoryLoading} aria-pressed={selectedId === item.id} onClick={() => selectChannel(item.id)} className={cn('op-channel-card', selectedId === item.id && 'is-selected')}>
                                 <span className="op-channel-card-heading"><strong>{item.title || item.source}</strong>{selectedId === item.id && <span className="op-channel-selected"><CheckCircle2 className="h-4 w-4" aria-hidden="true" />{audit.selected}</span>}</span>
                                 <small>{item.source_original || item.source}</small>
-                                <span className="op-channel-badges"><span className={cn('op-badge', item.enabled ? 'op-badge--success' : 'op-badge--muted')}>{t(item.enabled ? 'subscriptionCenter.subscription.enabled' : 'subscriptionCenter.subscription.disabled')}</span><span className={cn('op-badge', modeTone(item.ad_filter_mode))}>{t(MODES.find(mode => mode.value === item.ad_filter_mode)?.labelKey || 'subscriptionCenter.filterModes.off.label')}</span></span>
+                                <span className="op-channel-badges">
+                                    <span className={cn('op-badge', item.enabled ? 'op-badge--success' : 'op-badge--muted')}>{t(item.enabled ? 'subscriptionCenter.subscription.enabled' : 'subscriptionCenter.subscription.disabled')}</span>
+                                    {item.last_error && <span className="op-badge op-badge--danger">{t('subscriptionCenter.sync.issue')}</span>}
+                                    <span className={cn('op-badge', modeTone(item.ad_filter_mode))}>{t(MODES.find(mode => mode.value === item.ad_filter_mode)?.labelKey || 'subscriptionCenter.filterModes.off.label')}</span>
+                                </span>
                                 <span className="op-channel-counts"><span>{t('subscriptionCenter.subscription.blocked', { count: item.ad_stats?.blocked_count || 0 })}</span><span>{t('subscriptionCenter.subscription.review', { count: item.ad_stats?.review_count || 0 })}</span></span>
                             </button>)}
                         </div>
@@ -336,8 +340,24 @@ export function SubscriptionCenter({ onUnauthorized }: SubscriptionCenterProps) 
                     {selected && <div className="op-channel-workspace">
                         <header className="op-current-channel"><h2>{selected.title || selected.source}</h2><p className="op-help">{selected.source_original || selected.source}</p></header>
                         <section className="tv-panel op-panel" aria-label={selected.title || selected.source}>
+                            <section className="op-subscription-health" aria-labelledby="subscription-sync-title">
+                                <div className="op-subscription-health-heading">
+                                    <h3 id="subscription-sync-title">{t('subscriptionCenter.sync.title')}</h3>
+                                    <span className={cn('op-badge', selected.enabled ? 'op-badge--success' : 'op-badge--muted')}>{t(selected.enabled ? 'subscriptionCenter.subscription.enabled' : 'subscriptionCenter.subscription.disabled')}</span>
+                                </div>
+                                {selected.last_error && <div className="op-notice op-notice--danger op-subscription-health-error">
+                                    <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                                    <div><strong>{t('subscriptionCenter.sync.issue')}</strong><p>{selected.last_error}</p></div>
+                                </div>}
+                                <dl className="op-subscription-schedule">
+                                    <div><dt>{t('subscriptionCenter.sync.lastScan')}</dt><dd>{dateLabel(selected.last_scan_at, locale, t('subscriptionCenter.dateUnavailable'))}</dd></div>
+                                    <div><dt>{t('subscriptionCenter.sync.lastSuccess')}</dt><dd>{dateLabel(selected.last_success_at, locale, t('subscriptionCenter.dateUnavailable'))}</dd></div>
+                                    <div><dt>{t('subscriptionCenter.sync.nextScan')}</dt><dd>{selected.enabled ? dateLabel(selected.next_scan_at, locale, t('subscriptionCenter.dateUnavailable')) : t('subscriptionCenter.sync.notScheduled')}</dd></div>
+                                </dl>
+                            </section>
                             <div className="op-actions">
                                 <Button variant="outline" disabled={saving || directoryLoading} onClick={() => setEditor({ target: selected })}>{t('subscriptionCenter.editor.edit')}</Button>
+                                <Button variant="outline" disabled={saving || directoryLoading} onClick={() => setEditor({ target: null, template: selected })}><Copy className="h-4 w-4" aria-hidden="true" />{t('subscriptionCenter.editor.useTemplate')}</Button>
                                 <Button variant="outline" disabled={saving || directoryLoading} onClick={() => void mutateSubscription(selected, false)}>{selected.enabled ? controls.pause : controls.resume}</Button>
                                 <Button variant="destructive-outline" disabled={saving || directoryLoading} onClick={() => setDeleteTarget(selected)}>{controls.remove}</Button>
                             </div>
@@ -352,8 +372,7 @@ export function SubscriptionCenter({ onUnauthorized }: SubscriptionCenterProps) 
                         <SubscriptionFileTypeSettings key={`${selected.id}:${selected.file_filter_mode}:${selected.file_filter_types.join(',')}`} subscription={selected} disabled={saving || directoryLoading} onSave={updateFileTypes} />
                         <section className="tv-panel op-panel">
                             <div className="op-section-heading">
-                                <div><h2 className="op-break">{audit.channelSettings}</h2><p>{t('subscriptionCenter.subscription.lastScan', { date: dateLabel(selected.last_scan_at, locale, t('subscriptionCenter.dateUnavailable')), messageId: selected.last_message_id })}</p></div>
-                                <span className={cn('op-badge', selected.enabled ? 'op-badge--success' : 'op-badge--muted')}>{t(selected.enabled ? 'subscriptionCenter.subscription.enabled' : 'subscriptionCenter.subscription.disabled')}</span>
+                                <div><h2 className="op-break">{audit.channelSettings}</h2><p>{t('subscriptionCenter.sync.cursor', { messageId: selected.last_message_id })}</p></div>
                             </div>
                             <div className="op-mode-list" role="group" aria-label={t('subscriptionCenter.table.filter')}>
                                 {MODES.map(mode => <button key={mode.value} disabled={saving || directoryLoading} type="button" aria-pressed={selected.ad_filter_mode === mode.value} onClick={() => void updateMode(mode.value)} className={cn('op-mode-option', selected.ad_filter_mode === mode.value && 'is-active')}>
@@ -400,7 +419,7 @@ export function SubscriptionCenter({ onUnauthorized }: SubscriptionCenterProps) 
                     </div>}
                 </div>
             }
-            {editor && <SubscriptionEditor target={editor.target} onClose={() => setEditor(null)} onUnauthorized={onUnauthorized} onSaved={async subscription => {
+            {editor && <SubscriptionEditor {...editor} onClose={() => setEditor(null)} onUnauthorized={onUnauthorized} onSaved={async subscription => {
                 setSelectedId(subscription.id); setEditor(null); setTab('subscriptions');
                 if (subscriptionPage === 1) await loadSubscriptions();
                 else setSubscriptionPage(1);

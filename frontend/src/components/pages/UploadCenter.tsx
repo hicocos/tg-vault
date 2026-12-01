@@ -17,26 +17,30 @@ interface UploadCenterProps {
     capabilities: UploadCapabilities | null;
     storageTarget: { provider: string; account: string } | null;
     ready: boolean;
+    storageConfigFailed: boolean;
+    onRetryStorageConfig: () => void;
     folders: string[];
     queue: QueueItem[];
     recoveredUploadCount: number;
     onOpenQueue: () => void;
 }
 
-export const UploadCenter = ({ onUpload, uploading, uploadProgress, capabilities, storageTarget, ready, folders, queue, recoveredUploadCount, onOpenQueue }: UploadCenterProps) => {
+export const UploadCenter = ({ onUpload, uploading, uploadProgress, capabilities, storageTarget, ready, storageConfigFailed, onRetryStorageConfig, folders, queue, recoveredUploadCount, onOpenQueue }: UploadCenterProps) => {
     const { t } = useTranslation();
 
     const [destination, setDestination] = useState("");
     const activeCount = queue.filter(item => ["pending", "uploading", "processing"].includes(item.status)).length;
     const completedCount = queue.filter(item => item.status === "completed").length;
     const failedCount = queue.filter(item => ["error", "cancelled"].includes(item.status)).length;
+    const latestItem = queue.length > 0 ? queue[queue.length - 1] : null;
+    const batchFailed = activeCount === 0 && latestItem !== null && ["error", "cancelled"].includes(latestItem.status);
     const recentItems = useMemo(() => queue.slice(-4).reverse(), [queue]);
     const threshold = capabilities ? Math.round(capabilities.simpleUploadThresholdBytes / 1024 / 1024) : null;
     const statusLabel: Record<QueueItem["status"], string> = {
         pending: t('management.upload.status.pending'), uploading: t('management.upload.status.uploading'), processing: t('management.upload.status.processing'),
         completed: t('management.upload.status.completed'), error: t('management.upload.status.error'), cancelled: t('management.upload.status.cancelled'),
     };
-    const storageLabel = storageTarget ? `${storageTarget.provider} / ${storageTarget.account}` : t('management.upload.storageLoading');
+    const storageLabel = storageTarget ? `${storageTarget.provider} / ${storageTarget.account}` : storageConfigFailed ? null : t('management.upload.storageLoading');
 
     return (
         <section className="tv-operations op-upload-page" aria-labelledby="upload-center-title">
@@ -57,17 +61,22 @@ export const UploadCenter = ({ onUpload, uploading, uploadProgress, capabilities
                         <dl className="op-upload-storage"><div><dt>{t('management.upload.currentStorage')}</dt><dd data-upload-storage>{storageLabel}</dd></div></dl>
                         <label className="op-field" htmlFor="upload-destination">{t('management.upload.destination')}
                             <select id="upload-destination" data-testid="upload-destination" value={destination} onChange={event => setDestination(event.target.value)} disabled={!ready} className="tv-field op-input">
-                                <option value="">{t('management.upload.root')}</option>
+                                <option value="">{t('appCopy.autoArchiveFolder')}</option>
                                 {folders.map(folder => <option key={folder} value={folder}>{folder}</option>)}
                             </select>
                         </label>
                     </section>
+                    {storageConfigFailed && <div className="op-notice op-notice--danger" role="alert">
+                        <span>{t('appCopy.uploadStorageLoadFailed')}</span>
+                        <Button variant="outline" size="sm" onClick={onRetryStorageConfig}><RotateCcw aria-hidden="true" />{t('common.actions.retry')}</Button>
+                    </div>}
                     <UploadZone
                         onDrop={files => onUpload(files, destination || undefined)}
-                        uploading={uploading}
+                        uploading={uploading || activeCount > 0}
                         uploadProgress={uploadProgress}
-                        capabilities={capabilities}
+                        destinationLabel={destination || undefined}
                         disabled={!ready}
+                        batchFailed={batchFailed}
                     />
                     <section className="op-upload-settings" aria-labelledby="upload-capabilities-title">
                         <div className="op-upload-capability">

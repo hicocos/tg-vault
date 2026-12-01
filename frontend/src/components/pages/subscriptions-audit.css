@@ -23,6 +23,15 @@
 .op-subscriptions-page .op-channel-badges, .op-subscriptions-page .op-channel-counts { display: flex; flex-wrap: wrap; gap: 6px 10px; }
 .op-subscriptions-page .op-channel-badges .op-badge { white-space: normal; text-align: start; }
 .op-subscriptions-page .op-channel-counts { color: hsl(var(--muted-foreground)); font-size: 11px; }
+.op-subscriptions-page .op-subscription-health { display: grid; gap: 10px; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid hsl(var(--border)); }
+.op-subscriptions-page .op-subscription-health-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.op-subscriptions-page .op-subscription-health-heading h3 { margin: 0; font-size: var(--tv-text-body); font-weight: 600; }
+.op-subscriptions-page .op-subscription-health-error { align-items: flex-start; justify-content: flex-start; margin: 0; overflow-wrap: anywhere; }
+.op-subscriptions-page .op-subscription-health-error > div { min-width: 0; }
+.op-subscriptions-page .op-subscription-health-error p { margin: 2px 0 0; white-space: pre-wrap; }
+.op-subscriptions-page .op-subscription-schedule { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 8px 16px; margin: 0; font-size: var(--tv-text-meta); }
+.op-subscriptions-page .op-subscription-schedule dt { color: hsl(var(--muted-foreground)); }
+.op-subscriptions-page .op-subscription-schedule dd { margin: 2px 0 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .op-subscriptions-page .op-directory-help { margin: 0; padding: 0 16px 12px; border-top: 1px solid hsl(var(--border)); }
 .op-subscriptions-page .op-directory-help ol { margin-top: 12px; }
 .op-subscriptions-page .op-scope-status { padding: 8px 16px; color: hsl(var(--muted-foreground)); font-size: var(--tv-text-meta); }

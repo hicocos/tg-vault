@@ -18,10 +18,12 @@ export function useAuthSession(onInvalidated: () => void) {
         authChecking: true,
     });
 
-    useEffect(() => authService.onSessionInvalidated(() => {
+    const markUnauthenticated = useCallback(() => {
         setState(previous => ({ ...previous, isAuthenticated: false }));
         onInvalidated();
-    }), [onInvalidated]);
+    }, [onInvalidated]);
+
+    useEffect(() => authService.onSessionInvalidated(markUnauthenticated), [markUnauthenticated]);
 
     useEffect(() => {
         let active = true;
@@ -67,12 +69,8 @@ export function useAuthSession(onInvalidated: () => void) {
 
     const signOut = useCallback(async () => {
         await authService.logout();
-        setState(previous => ({ ...previous, isAuthenticated: false }));
-    }, []);
-
-    const markUnauthenticated = useCallback(() => {
-        setState(previous => ({ ...previous, isAuthenticated: false }));
-    }, []);
+        markUnauthenticated();
+    }, [markUnauthenticated]);
 
     return { ...state, login, setup, signOut, markUnauthenticated };
 }

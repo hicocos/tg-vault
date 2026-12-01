@@ -1,5 +1,5 @@
 import { Folder, Star, ChevronRight } from "./icons";
-import { useState, type SyntheticEvent, type MouseEvent, type TouchEvent } from "react";
+import { memo, useState, type SyntheticEvent, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { FileMenu } from "./FileMenu";
 import { type FileData } from "../../services/api";
@@ -19,11 +19,11 @@ export interface FolderData {
 
 interface FolderCardProps {
     folder: FolderData;
-    onClick: () => void;
-    onRename?: () => void;
-    onToggleFavorite?: () => void;
-    onDelete?: () => void;
-    onMove?: () => void;
+    onClick: (name: string) => void;
+    onRename?: (name: string) => void;
+    onToggleFavorite?: (name: string) => void;
+    onDelete?: (name: string) => void;
+    onMove?: (name: string) => void;
     isSelectionMode?: boolean;
     isSelected?: boolean;
     onSelect?: (name: string) => void;
@@ -32,28 +32,33 @@ interface FolderCardProps {
 
 const stopPropagation = (event: SyntheticEvent) => event.stopPropagation();
 const childEvents = {
+    onPointerDown: stopPropagation, onPointerUp: stopPropagation,
     onMouseDown: stopPropagation, onMouseUp: stopPropagation,
     onTouchStart: stopPropagation, onTouchEnd: stopPropagation,
     onClick: stopPropagation, onContextMenu: stopPropagation,
 };
 
-export const FolderCard = ({
+export const FolderCard = memo(function FolderCard({
     folder, onClick, onRename, onToggleFavorite, onDelete, onMove,
     isSelectionMode = false, isSelected = false, onSelect, viewMode = "grid",
-}: FolderCardProps) => {
+}: FolderCardProps) {
     const { t } = useTranslation();
-    const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+    const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>();
     const [failedThumbnail, setFailedThumbnail] = useState<string | null>(null);
     const coverFile = folder.coverFile;
     const thumbnailSrc = coverFile?.thumbnailUrl || (coverFile?.type === 'image' ? coverFile.previewUrl : undefined);
     const isFavorite = folder.isFavorite ?? (folder.files.length > 0 && folder.files.every(file => !!file.is_favorite));
-    const handleCardClick = () => isSelectionMode ? onSelect?.(folder.name) : onClick();
-    const handleContextMenu = (event: MouseEvent | TouchEvent) => {
+    const hasActions = !!(onRename || onToggleFavorite || onDelete || onMove);
+    const rename = onRename && (() => onRename(folder.name));
+    const remove = onDelete && (() => onDelete(folder.name));
+    const move = onMove && (() => onMove(folder.name));
+    const toggleFavorite = onToggleFavorite && (() => onToggleFavorite(folder.name));
+    const handleCardClick = () => isSelectionMode ? onSelect?.(folder.name) : onClick(folder.name);
+    const handleContextMenu = (event: MouseEvent) => {
         event.preventDefault();
         event.stopPropagation();
-        if (isSelectionMode) return;
-        const point = 'touches' in event ? event.touches[0] : event;
-        setContextMenu({ x: point?.clientX ?? 0, y: point?.clientY ?? 0 });
+        if (isSelectionMode || !hasActions) return;
+        setContextMenu({ x: event.clientX, y: event.clientY });
     };
     const longPressHandlers = useLongPress({ onLongPress: handleContextMenu, onClick: handleCardClick, threshold: 500 });
 
@@ -65,11 +70,7 @@ export const FolderCard = ({
                 aria-pressed={isSelectionMode ? isSelected : undefined}
                 onKeyDown={event => activateParentControl(event, handleCardClick)}
                 className={`tv-folder-card tv-folder-card--${viewMode}${isSelected ? ' is-selected' : ''}`}
-                {...(!isSelectionMode ? {
-                    ...longPressHandlers,
-                    onMouseDown: (event: MouseEvent) => { if (event.button === 0) longPressHandlers.onMouseDown(event); },
-                    onMouseUp: (event: MouseEvent) => { if (event.button === 0) longPressHandlers.onMouseUp(event); },
-                } : { onClick: handleCardClick })}
+                {...(isSelectionMode ? { onClick: handleCardClick } : longPressHandlers)}
                 onContextMenu={handleContextMenu}
             >
                 {isSelectionMode && (
@@ -87,18 +88,18 @@ export const FolderCard = ({
                     <p>{t('uiAudit.inside')} {t('files.ui.cards.folderFiles', { count: folder.fileCount })}</p>
                 </div>
                 {isFavorite && <Star className="tv-folder-favorite" aria-label={t('file.favorite')} />}
-                {!isSelectionMode && (
+                {!isSelectionMode && hasActions && (
                     <div className="tv-folder-actions" {...childEvents}>
-                        <FileMenu name={folder.name} onRename={onRename} onToggleFavorite={onToggleFavorite} isFavorite={isFavorite} onDelete={onDelete} onMove={onMove} />
+                        <FileMenu name={folder.name} onRename={rename} onToggleFavorite={toggleFavorite} isFavorite={isFavorite} onDelete={remove} onMove={move} />
                     </div>
                 )}
                 {!isSelectionMode && <ChevronRight className="tv-folder-open" aria-hidden="true" />}
             </div>
-            <ContextMenu
+            {contextMenu !== undefined && <ContextMenu
                 x={contextMenu?.x ?? 0} y={contextMenu?.y ?? 0} isOpen={!!contextMenu}
                 onClose={() => setContextMenu(null)}
-                items={createFolderMenuItems(t, onRename, onToggleFavorite, isFavorite, onDelete, onMove)}
-            />
+                items={createFolderMenuItems(t, rename, toggleFavorite, isFavorite, remove, move)}
+            />}
         </>
     );
-};
+});

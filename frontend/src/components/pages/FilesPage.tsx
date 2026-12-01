@@ -16,6 +16,8 @@ import "./files.css";
 interface FilesPageProps {
     currentCategory: string;
     currentFolder: string | null;
+    browseStorageLabel: string | null;
+    onExitStorageBrowse: () => void;
     searchQuery: string;
     onSearchChange: (query: string) => void;
     filterControl: ReactNode;
@@ -73,7 +75,7 @@ interface FilesPageProps {
 // mutation state stay in App so navigating between pages cannot reset them.
 export const FilesPage = (props: FilesPageProps) => {
     const {
-        currentCategory, currentFolder, searchQuery, onSearchChange, filterControl,
+        currentCategory, currentFolder, browseStorageLabel, onExitStorageBrowse, searchQuery, onSearchChange, filterControl,
         onClearFilter, sortConfig, onSort, viewMode, onViewModeChange, onUpload,
         onRefresh, onCreateFolder, onNavigateFolder, folders, renderedFiles,
         displayedFileCount, loading, initialEmpty, queryError, isStale, emptyKind,
@@ -108,8 +110,13 @@ export const FilesPage = (props: FilesPageProps) => {
                 <div>
                     <h1>{t(currentCategory === 'favorites' ? 'sidebar.favorites' : 'sidebar.files')}</h1>
                 </div>
-                <div className="tv-files-create-actions"><Button onClick={onUpload}><Upload aria-hidden="true" />{t('app.upload')}</Button><Button variant="outline" size="sm" onClick={onCreateFolder}><FolderPlus aria-hidden="true" />{t(currentFolder ? 'files.newSubfolder' : 'files.createFolder')}</Button></div>
+                {browseStorageLabel ? (
+                    <div className="tv-files-create-actions">
+                        <Button variant="outline" size="sm" onClick={onExitStorageBrowse}>{t('appCopy.backToDefaultStorage')}</Button>
+                    </div>
+                ) : <div className="tv-files-create-actions"><Button onClick={onUpload}><Upload aria-hidden="true" />{t('app.upload')}</Button><Button variant="outline" size="sm" onClick={onCreateFolder}><FolderPlus aria-hidden="true" />{t(currentFolder ? 'files.newSubfolder' : 'files.createFolder')}</Button></div>}
             </header>
+            {browseStorageLabel && <p className="min-w-0 break-words text-sm text-muted-foreground">{t('appCopy.readOnlyStorage', { storage: browseStorageLabel })}</p>}
 
             <section data-testid="file-toolbar" className="tv-panel tv-files-filters" aria-label={t('app.fileTypes.filter')}>
                 <div data-testid="file-toolbar-primary" className="tv-files-search-row min-w-0">
@@ -146,9 +153,9 @@ export const FilesPage = (props: FilesPageProps) => {
                     </div>
                 )}
             <div className="tv-files-library-toolbar">
-                <Button className="tv-files-selection-toggle" variant={selection.active ? 'secondary' : 'outline'} size="sm" aria-pressed={selection.active} onClick={selection.onToggle}>
+                {!browseStorageLabel && <Button className="tv-files-selection-toggle" variant={selection.active ? 'secondary' : 'outline'} size="sm" aria-pressed={selection.active} onClick={selection.onToggle}>
                     <CheckSquare aria-hidden="true" /><span>{t(selection.active ? 'files.exitSelection' : 'files.select')}</span>
-                </Button>
+                </Button>}
                 <div data-testid="file-toolbar-secondary" className="tv-files-display-tools">
                     <ViewToggle viewMode={viewMode} setViewMode={onViewModeChange} />
                     <Button variant="outline" size="sm" className="tv-files-refresh" onClick={onRefresh} disabled={loading} aria-label={t('app.refresh')} title={t('app.refresh')}>
@@ -200,9 +207,9 @@ export const FilesPage = (props: FilesPageProps) => {
                                 <div className={viewMode === 'grid' ? 'tv-files-grid tv-folders-grid' : 'tv-folders-list'}>
                                     {folders.map(folder => <FolderCard
                                         key={folder.name} folder={folder} viewMode={viewMode}
-                                        onClick={() => onOpenFolder(folder.name)} onRename={() => onRenameFolder(folder.name)}
-                                        onToggleFavorite={() => onFavoriteFolder(folder.name)} onMove={() => onMoveFolder(folder.name)}
-                                        onDelete={onDeleteFolder ? () => onDeleteFolder(folder.name) : undefined}
+                                        onClick={onOpenFolder} onRename={browseStorageLabel ? undefined : onRenameFolder}
+                                        onToggleFavorite={browseStorageLabel ? undefined : onFavoriteFolder} onMove={browseStorageLabel ? undefined : onMoveFolder}
+                                        onDelete={browseStorageLabel ? undefined : onDeleteFolder}
                                         isSelectionMode={selection.active} isSelected={folderNames.has(folder.name)} onSelect={selection.onFolder}
                                     />)}
                                 </div>
@@ -215,9 +222,9 @@ export const FilesPage = (props: FilesPageProps) => {
                                 <div className={viewMode === 'grid' ? 'tv-files-grid' : 'tv-files-list'}>
                                     {renderedFiles.map(file => <FileCard
                                         key={file.id} file={file} viewMode={viewMode}
-                                        onPreview={() => onPreviewFile(file)} onRename={() => onRenameFile(file)}
-                                        onToggleFavorite={() => onFavoriteFile(file.id)} onMove={() => onMoveFile(file)}
-                                        onDelete={onDeleteFile ? () => onDeleteFile(file) : undefined}
+                                        onPreview={onPreviewFile} onRename={browseStorageLabel ? undefined : onRenameFile}
+                                        onToggleFavorite={browseStorageLabel ? undefined : onFavoriteFile} onMove={browseStorageLabel ? undefined : onMoveFile}
+                                        onDelete={browseStorageLabel ? undefined : onDeleteFile}
                                         isSelectionMode={selection.active} isSelected={fileIds.has(file.id)} onSelect={selection.onFile}
                                     />)}
                                 </div>

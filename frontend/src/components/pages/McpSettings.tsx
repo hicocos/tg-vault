@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { IndeterminateSpinner } from '../ui/IndeterminateSpinner';
-import { Copy, Network, Plus, RefreshCw, Shield, X } from '../ui/icons';
+import { Copy, Network, Plus, RefreshCw, Shield, Trash2, X } from '../ui/icons';
 import { SettingsField, SettingsRow, SettingsSection, SettingsWorkspace } from './SettingsPresentation';
 import { mcpClient, type McpAuditEntry, type McpClientRecord, type McpConfiguration, type McpConnectionResult } from '../../services/clients/mcpClient';
 import { errorMessage } from '../../services/unknownError';
@@ -35,6 +35,9 @@ export function McpSettings() {
     const [offset, setOffset] = useState(0);
     const [auditEpoch, setAuditEpoch] = useState(0);
     const [auditError, setAuditError] = useState<string | null>(null);
+    const [auditDeletion, setAuditDeletion] = useState<McpAuditEntry | 'all' | null>(null);
+    const [auditDeletionError, setAuditDeletionError] = useState<string | null>(null);
+    const deletingAudit = busy === 'deleteAudit';
     const [now, setNow] = useState(() => Date.now());
 
     useEffect(() => {
@@ -51,7 +54,15 @@ export function McpSettings() {
     useEffect(() => {
         let active = true;
         setAudit(null); setAuditError(null);
-        void mcpClient.listAudit(offset, PAGE_SIZE).then(value => { if (active) setAudit(value); }).catch(cause => { if (active) setAuditError(errorMessage(cause)); });
+        void mcpClient.listAudit(offset, PAGE_SIZE).then(value => {
+            if (!active) return;
+            if (offset > 0 && !value.items.length) {
+                const lastOffset = Math.floor(Math.max(0, value.total - 1) / PAGE_SIZE) * PAGE_SIZE;
+                setOffset(Math.min(offset - PAGE_SIZE, lastOffset));
+                return;
+            }
+            setAudit(value);
+        }).catch(cause => { if (active) setAuditError(errorMessage(cause)); });
         return () => { active = false; };
     }, [offset, auditEpoch]);
 
@@ -116,6 +127,26 @@ export function McpSettings() {
         catch (cause) { setError(errorMessage(cause)); }
         finally { setBusy(null); }
     };
+    const openAuditDeletion = (target: McpAuditEntry | 'all') => {
+        setAuditDeletionError(null);
+        setAuditDeletion(target);
+    };
+    const deleteAudit = async () => {
+        if (!auditDeletion || busy) return;
+        setBusy('deleteAudit');
+        setAuditDeletionError(null);
+        try {
+            if (auditDeletion === 'all') {
+                await mcpClient.clearAudit();
+                setOffset(0);
+            } else {
+                await mcpClient.deleteAudit(auditDeletion.id);
+            }
+            setAuditDeletion(null);
+            setAuditEpoch(value => value + 1);
+        } catch (cause) { setAuditDeletionError(errorMessage(cause)); }
+        finally { setBusy(null); }
+    };
     const copy = async (text: string) => {
         try { await navigator.clipboard.writeText(text); setNotice(t('mcp.copied')); }
         catch { setError(t('mcp.copyFailed')); }
@@ -177,14 +208,54 @@ export function McpSettings() {
             </SettingsSection>
         </>}
 
-        <SettingsSection title={t('mcp.audit')} actions={<Button size="sm" variant="outline" onClick={() => setAuditEpoch(value => value + 1)}><RefreshCw size={16} aria-hidden="true" />{t('mcp.refresh')}</Button>}>
+        <SettingsSection title={t('mcp.audit')} className="mcp-audit-section" actions={
+            <div className="mcp-actions mcp-audit-toolbar">
+                <Button size="sm" variant="outline" disabled={deletingAudit} onClick={() => setAuditEpoch(value => value + 1)}><RefreshCw size={16} aria-hidden="true" />{t('mcp.refresh')}</Button>
+                <Button size="sm" variant="destructive-outline" disabled={busy !== null || !audit?.total} onClick={() => openAuditDeletion('all')}>{t('mcp.clearAudit')}</Button>
+            </div>
+        }>
             {auditError && <p className="mcp-feedback is-error" role="alert">{auditError}</p>}
             {!audit && !auditError && <IndeterminateSpinner label={t('mcp.loading')} />}
             {audit && <>
-                {!audit.items.length ? <p className="mcp-empty">{t('mcp.noAudit')}</p> : <div className="mcp-audit-scroll" tabIndex={0} role="region" aria-label={t('mcp.audit')}><table className="mcp-audit"><thead><tr>{['time', 'client', 'tool', 'storage', 'result', 'duration'].map(key => <th key={key} scope="col">{t(`mcp.${key}`)}</th>)}</tr></thead><tbody>{audit.items.map(entry => <tr key={entry.id}><td>{formatDateTime(entry.createdAt)}</td><td>{entry.clientName || t('mcp.unknownClient')}</td><td><code>{entry.tool}</code></td><td>{entry.storageId ? storageLabel(entry.storageId) : '—'}</td><td>{t(`mcp.auditStatus.${entry.status}`, { defaultValue: entry.status })}{entry.code && <small>{entry.code}</small>}</td><td>{entry.durationMs} ms</td></tr>)}</tbody></table></div>}
-                <div className="mcp-pagination"><span>{t('mcp.page', { page: Math.floor(offset / PAGE_SIZE) + 1, count: audit.total })}</span><Button variant="outline" size="sm" disabled={offset === 0} onClick={() => setOffset(value => Math.max(0, value - PAGE_SIZE))}>{t('mcp.previous')}</Button><Button variant="outline" size="sm" disabled={offset + PAGE_SIZE >= audit.total} onClick={() => setOffset(value => value + PAGE_SIZE)}>{t('mcp.next')}</Button></div>
+                {!audit.items.length ? <p className="mcp-empty">{t('mcp.noAudit')}</p> : <div className="mcp-audit-scroll" tabIndex={0} role="region" aria-label={t('mcp.audit')}>
+                    <table className="mcp-audit">
+                        <thead><tr>
+                            <th scope="col" className="mcp-audit-action"><span className="sr-only">{t('mcp.deleteAudit')}</span></th>
+                            <th scope="col" className="mcp-audit-time">{t('mcp.time')}</th>
+                            <th scope="col" className="mcp-audit-client">{t('mcp.client')}</th>
+                            {['tool', 'storage', 'result', 'duration'].map(key => <th key={key} scope="col">{t(`mcp.${key}`)}</th>)}
+                        </tr></thead>
+                        <tbody>{audit.items.map(entry => <tr key={entry.id}>
+                            <td className="mcp-audit-action">
+                                <Button size="icon" variant="destructive-outline" disabled={busy !== null} aria-label={t('mcp.deleteAudit')} title={t('mcp.deleteAudit')} onClick={() => openAuditDeletion(entry)}><Trash2 size={16} aria-hidden="true" /></Button>
+                            </td>
+                            <td><time dateTime={entry.createdAt}>{formatDateTime(entry.createdAt)}</time></td>
+                            <td>{entry.clientName || t('mcp.unknownClient')}</td>
+                            <td><code>{entry.tool}</code></td>
+                            <td>{entry.storageId ? storageLabel(entry.storageId) : '—'}</td>
+                            <td>{t(`mcp.auditStatus.${entry.status}`, { defaultValue: entry.status })}{entry.code && <small>{entry.code}</small>}</td>
+                            <td>{entry.durationMs} ms</td>
+                        </tr>)}</tbody>
+                    </table>
+                </div>}
+                <div className="mcp-pagination"><span>{t('mcp.page', { page: Math.floor(offset / PAGE_SIZE) + 1, count: audit.total })}</span><Button variant="outline" size="sm" disabled={deletingAudit || offset === 0} onClick={() => setOffset(value => Math.max(0, value - PAGE_SIZE))}>{t('mcp.previous')}</Button><Button variant="outline" size="sm" disabled={deletingAudit || offset + PAGE_SIZE >= audit.total} onClick={() => setOffset(value => value + PAGE_SIZE)}>{t('mcp.next')}</Button></div>
             </>}
         </SettingsSection>
+
+        {auditDeletion && <Dialog open alert onClose={() => { if (!deletingAudit) setAuditDeletion(null); }} labelledBy="mcp-audit-delete-title" describedBy="mcp-audit-delete-help" closeOnEscape={!deletingAudit} closeOnBackdrop={!deletingAudit} className="mcp-dialog">
+            <header><h2 id="mcp-audit-delete-title">{t(auditDeletion === 'all' ? 'mcp.clearAuditTitle' : 'mcp.deleteAuditTitle')}</h2></header>
+            <div className="mcp-dialog-body">
+                <p id="mcp-audit-delete-help">{auditDeletion === 'all' ? t('mcp.clearAuditHelp') : t('mcp.deleteAuditHelp', {
+                    client: auditDeletion.clientName || t('mcp.unknownClient'),
+                    time: formatDateTime(auditDeletion.createdAt),
+                })}</p>
+                {auditDeletionError && <p className="mcp-feedback is-error" role="alert">{auditDeletionError}</p>}
+            </div>
+            <footer>
+                <Button variant="outline" disabled={deletingAudit} onClick={() => setAuditDeletion(null)}>{t('mcp.cancel')}</Button>
+                <Button variant="destructive" disabled={busy !== null} onClick={() => void deleteAudit()}>{t(auditDeletion === 'all' ? 'mcp.clearAudit' : 'mcp.deleteAudit')}</Button>
+            </footer>
+        </Dialog>}
 
         {editing && config && <Dialog open onClose={() => { if (!busy) setEditing(null); }} labelledBy="mcp-client-title" closeOnEscape={!busy} closeOnBackdrop={!busy} className="mcp-dialog">
             <header><h2 id="mcp-client-title">{t(editing === 'new' ? 'mcp.create' : 'mcp.editClient')}</h2><Button size="icon" variant="ghost" disabled={busy !== null} aria-label={t('mcp.close')} onClick={() => setEditing(null)}><X size={20} aria-hidden="true" /></Button></header>

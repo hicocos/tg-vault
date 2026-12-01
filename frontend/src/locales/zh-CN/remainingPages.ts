@@ -537,6 +537,7 @@ export const remainingPages = {
       "connectionSettings": "Telegram 连接设置", "destination": "保存存储", "followGlobal": "跟随系统默认存储", "local": "服务器本地存储",
       "destinationHint": "固定存储不会随系统默认存储切换；修改仅影响后续创建的同步任务。", "destinationMissing": "原存储已不可用，请重新选择",
       "folder": "保存目录", "folderPlaceholder": "留空使用默认分类目录", "folderHint": "填写存储内的相对目录，例如 telegram/频道名。留空沿用默认分类规则。",
+      "useTemplate": "以此为模板", "templateHint": "沿用「{{name}}」的配置。请输入新频道地址。", "duplicateSource": "该通知用户已订阅此频道。请更换频道地址，已有订阅未修改。",
       "filter": "广告过滤模式", "createHint": "新订阅只同步新消息；已有订阅从原进度恢复，不补历史。",
       "editHint": "仅调整保存位置和过滤规则；不重置进度，不移动已有文件。",
       "loadFailed": "加载订阅配置选项失败", "saveFailed": "保存订阅配置失败", "currentDestination": "保存到：{{destination}} · {{folder}}"

@@ -18,6 +18,15 @@ export const redesign = {
     }
   },
   "subscriptionCenter": {
+    "sync": {
+      "title": "同步状态",
+      "issue": "最近同步异常",
+      "lastScan": "最近扫描",
+      "lastSuccess": "上次同步成功",
+      "nextScan": "下次扫描",
+      "notScheduled": "未安排",
+      "cursor": "消息进度 #{{messageId}}"
+    },
     "table": {
       "subscription": "订阅",
       "filter": "广告过滤",

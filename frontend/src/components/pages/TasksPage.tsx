@@ -3,23 +3,36 @@ import { formatDateTime } from '../../i18n/format';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertCircle, Ban, CheckCircle2, CheckSquare, Clock3, Copy,
-    RefreshCw, RotateCcw, Trash2, UploadCloud, X,
+    ChevronLeft, ChevronRight, FolderOpen, RefreshCw, RotateCcw, Trash2, UploadCloud, X,
 } from "../ui/icons";
 import { IndeterminateSpinner } from '../ui/IndeterminateSpinner';
 import { Button } from '../ui/Button';
 import { fileApi, type TaskDismissalPreview, type UnifiedTask, type UnifiedTaskSource } from '../../services/api';
+import { STORAGE_PROVIDER_IDS, type StorageProviderId } from '../../services/uploadTargetSnapshot';
 import { isUnauthorizedError } from '../../services/apiActionError';
 import { cn } from '../../lib/utils';
 import { taskTransferDisplay } from '../../services/taskTransferDisplay';
 import { useTranslation } from 'react-i18next';
-import { dismissibleTaskSnapshot, pruneSelectedTaskKeys, scopeTasks, summarizeTaskStatuses, type TaskQuickFilter } from '../../services/taskQuickFilters';
+import { dismissibleTaskSnapshot, pruneSelectedTaskKeys, scopeTasks, type TaskQuickFilter } from '../../services/taskQuickFilters';
 import { createSerialPoller } from '../../services/serialPoller';
 import { Dialog } from '../ui/Dialog';
 import { errorMessage } from '../../services/unknownError';
 import { TaskFailureDetails } from './TaskFailureDetails';
 
-interface TasksPageProps { onUnauthorized?: () => void; onOpenUploads?: () => void; onShowAllTasks?: () => void; initialAccountId?: string | null; qbittorrentEnabled?: boolean; }
+interface TasksPageProps { onUnauthorized?: () => void; onOpenUploads?: () => void; onShowAllTasks?: () => void; onOpenArchive: (storage: string, folder: string | null) => void; initialAccountId?: string | null; qbittorrentEnabled?: boolean; }
 interface TaskNotice { message: string; sequence: number; }
+type ArchiveTarget = UnifiedTask['target'] & { provider: StorageProviderId };
+const TASK_PAGE_SIZE = 30;
+
+function archiveTarget(task: UnifiedTask): ArchiveTarget | null {
+    if (task.status !== 'completed' || task.counts.completed < 1) return null;
+    if (!['telegram_channel', 'telegram_bot', 'qbittorrent'].includes(task.sourceType)) return null;
+    // A missing channel override means the worker chose the folder, not necessarily root.
+    if (task.sourceType === 'telegram_channel' && task.target.folder == null) return null;
+    const provider = STORAGE_PROVIDER_IDS.find(id => id === task.target.provider);
+    if (!provider || (provider !== 'local' && !task.target.accountId)) return null;
+    return { ...task.target, provider };
+}
 
 const SOURCE_OPTIONS: Array<{ value: '' | UnifiedTaskSource; labelKey: string }> = [
     { value: '', labelKey: 'tasks.sources.all' }, { value: 'web_upload', labelKey: 'tasks.sources.webUpload' },
@@ -67,7 +80,7 @@ function StatusIcon({ status, runningLabel }: { status: string; runningLabel: st
     return <Clock3 className="h-4 w-4" />;
 }
 
-export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initialAccountId, qbittorrentEnabled = false }: TasksPageProps) => {
+export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, onOpenArchive, initialAccountId, qbittorrentEnabled = false }: TasksPageProps) => {
     const { t, i18n } = useTranslation();
     const locale = i18n.resolvedLanguage || i18n.language;
     const audit = {
@@ -99,6 +112,10 @@ export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initi
     const [source, setSource] = useState('');
     const [status, setStatus] = useState('');
     const [quickFilter, setQuickFilter] = useState<TaskQuickFilter>('all');
+    const [filtersOpen, setFiltersOpen] = useState(false);
+    const [offset, setOffset] = useState(0);
+    const [total, setTotal] = useState(0);
+    const [summary, setSummary] = useState({ all: 0, active: 0, attention: 0, completed: 0 });
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -122,8 +139,14 @@ export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initi
         if (quiet) setRefreshing(true);
         else setLoading(true);
         try {
-            const result = await fileApi.getTasks({ source, status, accountId: initialAccountId || undefined, limit: 300 });
+            const result = await fileApi.getTasks({ source, status, quickFilter, offset, accountId: initialAccountId || undefined, limit: TASK_PAGE_SIZE });
             if (generation !== requestGeneration.current) return;
+            setTotal(result.total);
+            setSummary(result.summary);
+            if (offset > 0 && offset >= result.total) {
+                setOffset(Math.floor(Math.max(0, result.total - 1) / TASK_PAGE_SIZE) * TASK_PAGE_SIZE);
+                return;
+            }
             const relevantTasks = result.tasks.filter(task => (qbittorrentEnabled || task.sourceType !== 'qbittorrent')
                 && (!initialAccountId || task.target.accountId === initialAccountId));
             tasksRef.current = relevantTasks;
@@ -137,7 +160,7 @@ export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initi
         } finally {
             if (generation === requestGeneration.current) { setLoading(false); setRefreshing(false); }
         }
-    }, [initialAccountId, onUnauthorized, scopeFilters, source, status, qbittorrentEnabled]);
+    }, [initialAccountId, onUnauthorized, scopeFilters, source, status, quickFilter, offset, qbittorrentEnabled]);
 
     useEffect(() => {
         let first = true;
@@ -164,7 +187,7 @@ export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initi
 
     useEffect(() => {
         if (qbittorrentEnabled) return;
-        if (source === 'qbittorrent') setSource('');
+        if (source === 'qbittorrent') { setSource(''); setOffset(0); }
         setPendingAction(previous => previous?.task.sourceType === 'qbittorrent' ? null : previous);
     }, [qbittorrentEnabled, source]);
 
@@ -174,7 +197,6 @@ export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initi
         return () => window.clearTimeout(timer);
     }, [notice?.sequence]);
 
-    const summary = useMemo(() => summarizeTaskStatuses(tasks), [tasks]);
     const visibleTasks = useMemo(() => scopeTasks(tasks, scopeFilters), [scopeFilters, tasks]);
     const dismissibleTasks = useMemo(() => dismissibleTaskSnapshot(tasks, scopeFilters), [scopeFilters, tasks]);
 
@@ -270,19 +292,20 @@ export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initi
                 <div className="op-task-filters">
                     <div className="op-quick-filters" aria-label={t('tasks.filters.statusAria')}>
                         {([
-                            ['all', 'tasks.quickFilters.all', tasks.length],
+                            ['all', 'tasks.quickFilters.all', summary.all],
                             ['active', 'tasks.quickFilters.active', summary.active],
                             ['attention', 'tasks.quickFilters.attention', summary.attention],
                             ['completed', 'tasks.quickFilters.completed', summary.completed],
                         ] as const).map(([filter, labelKey, count]) => (
-                            <button key={filter} type="button" aria-pressed={quickFilter === filter} className={cn('op-quick-filter', quickFilter === filter && 'is-active')} onClick={() => { setStatus(''); setQuickFilter(filter); }}>
+                            <button key={filter} type="button" aria-pressed={!status && quickFilter === filter} className={cn('op-quick-filter', !status && quickFilter === filter && 'is-active')} onClick={() => { setStatus(''); setQuickFilter(filter); setOffset(0); setSelected([]); }}>
                                 <span>{t(labelKey)}</span><strong>{count}</strong>
                             </button>
                         ))}
                     </div>
-                    <div className="op-filter-fields">
-                        <label className="op-field"><span>{t('tasks.filters.sourceAria')}</span><select className="tv-field op-input" value={source} onChange={e => setSource(e.target.value)}>{SOURCE_OPTIONS.filter(option => qbittorrentEnabled || option.value !== 'qbittorrent').map(o => <option key={o.value} value={o.value}>{t(o.labelKey)}</option>)}</select></label>
-                        <label className="op-field"><span>{t('tasks.filters.statusAria')}</span><select className="tv-field op-input" value={status} onChange={e => { setStatus(e.target.value); setQuickFilter('all'); }}>{STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{t(o.labelKey)}</option>)}</select></label>
+                    <Button type="button" size="sm" variant="outline" className="op-action audit-task-filter-toggle" aria-expanded={filtersOpen} aria-controls="task-filter-fields" onClick={() => setFiltersOpen(value => !value)}>{t('tasks.filters.advanced')}{Boolean(source || status) && <span className="op-badge op-badge--info">{Number(Boolean(source)) + Number(Boolean(status))}</span>}</Button>
+                    <div id="task-filter-fields" className={cn('op-filter-fields', !filtersOpen && 'audit-task-filters-collapsed')}>
+                        <label className="op-field"><span>{t('tasks.filters.sourceAria')}</span><select className="tv-field op-input" value={source} onChange={e => { setSource(e.target.value); setOffset(0); setSelected([]); }}>{SOURCE_OPTIONS.filter(option => qbittorrentEnabled || option.value !== 'qbittorrent').map(o => <option key={o.value} value={o.value}>{t(o.labelKey)}</option>)}</select></label>
+                        <label className="op-field"><span>{t('tasks.filters.statusAria')}</span><select className="tv-field op-input" value={status} onChange={e => { setStatus(e.target.value); setQuickFilter('all'); setOffset(0); setSelected([]); }}>{STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{t(o.labelKey)}</option>)}</select></label>
                     </div>
                 </div>
                 <div className="op-table-toolbar">
@@ -299,6 +322,7 @@ export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initi
                                 <th scope="col">{t('tasks.table.task')}</th><th scope="col">{t('tasks.table.status')}</th><th scope="col">{t('tasks.table.target')}</th><th scope="col">{t('tasks.table.progress')}</th><th scope="col">{t('tasks.table.actions')}</th>
                             </tr></thead>}
                             <TaskBody>{visibleTasks.map(task => {
+                                const archive = archiveTarget(task);
                                 const stageLabel = STAGE_LABELS[task.stage] ? t(STAGE_LABELS[task.stage]) : task.stage;
                                 const noMatches = task.status === 'completed' && task.sourceType === 'telegram_channel'
                                     && task.detail.scan && typeof task.detail.scan === 'object'
@@ -325,8 +349,10 @@ export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initi
                                         <h3 title={task.title}>{task.title}</h3>
                                         <time className="op-cell-meta" dateTime={task.updatedAt}>{formatDateTime(task.updatedAt, locale)}</time>
                                     </TaskCell>
-                                    <TaskCell className="audit-task-status"><span className={cn('op-badge', noMatches ? 'op-badge--muted' : statusTone(task.status))}><StatusIcon status={noMatches ? 'cancelled' : task.status} runningLabel={t('tasks.loading.running')} />{statusLabel}</span>{showStage && <small className="op-cell-meta">{stageLabel}</small>}</TaskCell>
-                                    <TaskCell className="op-task-target" title={taskTarget(task)}>{t('tasks.target.label', { target: taskTarget(task) })}</TaskCell>
+                                    <TaskCell className="audit-task-status"><span className={cn('op-badge', noMatches ? 'op-badge--muted' : statusTone(task.status))}><StatusIcon status={noMatches ? 'cancelled' : task.status} runningLabel={t('tasks.loading.running')} />{statusLabel}</span>{showStage && <small className="op-cell-meta">{stageLabel}</small>}{mobile && (task.counts.failed > 0 || task.error) && <TaskFailureDetails task={task} onUnauthorized={onUnauthorized} />}</TaskCell>
+                                    <TaskCell className="op-task-target" title={taskTarget(task)}>{archive && !selectionMode
+                                        ? <button type="button" className="op-text-button op-archive-target" disabled={acting} onClick={() => onOpenArchive(archive.accountId || 'local', archive.folder)} aria-label={t('files.ui.cards.openFolder', { name: taskTarget(task) })}><FolderOpen size={16} aria-hidden="true" />{taskTarget(task)}</button>
+                                        : t('tasks.target.label', { target: taskTarget(task) })}</TaskCell>
                                     <TaskCell className="op-task-transfer">
                                         {(progress > 0 || stopped || ['running', 'paused'].includes(task.status)) && <div className={cn('audit-task-progress', (stopped || task.status === 'paused') && 'is-historical')}><span className="audit-progress-label">{progressLabel}</span><div className="op-progress-line"><div className="op-progress" role="progressbar" aria-label={`${task.title}: ${progressLabel}`} aria-valuetext={`${progressLabel}: ${Math.round(progress)}%`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span style={{ width: `${progress}%` }} /></div><span>{Math.round(progress)}%</span></div></div>}
                                         {task.sourceType === 'qbittorrent' && typeof task.detail.downloadProgress === 'number' && <small className="op-cell-meta">{t('qbittorrent.download')}: {Math.round(Math.max(0, Math.min(100, task.detail.downloadProgress)))}% · {t('qbittorrent.transfer')}: {Math.round(progress)}%</small>}
@@ -352,9 +378,9 @@ export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initi
                                             {task.sourceType === 'telegram_channel' && Number(task.detail.excluded) > 0 && <small className="op-cell-meta">{t('tasks.progress.excluded', { count: Number(task.detail.excluded) })}</small>}
                                             {task.sourceType === 'qbittorrent' && <small className="op-cell-meta">{t(task.detail.preserveLocalFiles ? 'qbittorrent.preserved' : 'qbittorrent.deletedAfterTransfer')}</small>}
                                         </details>
-                                        {(task.counts.failed > 0 || task.error) && <TaskFailureDetails task={task} onUnauthorized={onUnauthorized} />}
+                                        {!mobile && (task.counts.failed > 0 || task.error) && <TaskFailureDetails task={task} onUnauthorized={onUnauthorized} />}
                                     </TaskCell>
-                                    <TaskCell className="op-task-actions">{!selectionMode && <div className="op-actions">
+                                    <TaskCell className={cn('op-task-actions', (task.retryable || task.cancellable) && 'audit-task-primary-actions')}>{!selectionMode && <div className="op-actions">
                                         {(['telegram_channel', 'telegram_bot'].includes(task.sourceType) || (task.sourceType === 'qbittorrent' && ['submitting', 'metadata', 'downloading', 'paused'].includes(task.stage))) && ['running', 'pending', 'waiting', 'pausing', 'paused'].includes(task.status) && <Button size="sm" variant="outline" disabled={acting} className="op-action" onClick={() => void controlChannel(task, ['paused', 'pausing'].includes(task.status) ? 'resume' : 'pause')}>{t(['paused', 'pausing'].includes(task.status) ? 'tasks.actions.continue' : 'tasks.actions.pause')}</Button>}
                                         {task.retryable && <Button size="sm" variant="outline" disabled={acting} className="op-action" onClick={() => requestAction(task, 'retry')}>{task.sourceType === 'web_upload' ? <UploadCloud className="h-4 w-4" /> : <RotateCcw className="h-4 w-4" />}{taskActionLabel(task, 'retry')}</Button>}
                                         {task.cancellable && <Button size="sm" variant="outline" disabled={acting} className="op-action op-danger-button" onClick={() => requestAction(task, 'cancel')}><Ban className="h-4 w-4" />{taskActionLabel(task, 'cancel')}</Button>}
@@ -365,6 +391,11 @@ export const TasksPage = ({ onUnauthorized, onOpenUploads, onShowAllTasks, initi
                         </TaskCollection>
                     </div>
                 )}
+                {total > TASK_PAGE_SIZE && <nav className="audit-task-pagination" aria-label={t('tasks.pagination.label')}>
+                    <span>{t('tasks.pagination.range', { start: offset + 1, end: Math.min(offset + TASK_PAGE_SIZE, total), total })}</span>
+                    <Button size="icon" variant="outline" aria-label={t('tasks.pagination.previous')} disabled={loading || acting || offset === 0} onClick={() => { setSelected([]); setOffset(offset - TASK_PAGE_SIZE); }}><ChevronLeft aria-hidden="true" /></Button>
+                    <Button size="icon" variant="outline" aria-label={t('tasks.pagination.next')} disabled={loading || acting || offset + TASK_PAGE_SIZE >= total} onClick={() => { setSelected([]); setOffset(offset + TASK_PAGE_SIZE); }}><ChevronRight aria-hidden="true" /></Button>
+                </nav>}
             </section>
 
             {pendingAction && <Dialog open onClose={() => { if (!acting) setPendingAction(null); }} labelledBy="task-action-dialog-title" closeOnEscape={!acting} closeOnBackdrop={!acting} className="w-full max-w-md"><div className="tv-panel op-confirm-card"><h3 id="task-action-dialog-title" className="font-semibold">{pendingAction.action === 'cancel' ? t('tasks.dialogs.confirmAction', { action: taskActionLabel(pendingAction.task, 'cancel') }) : t(pendingAction.task.sourceType === 'qbittorrent' && pendingAction.task.stage === 'cancelling' ? 'qbittorrent.retryCancel' : 'tasks.dialogs.retryTitle')}</h3><p className="mt-2 break-words text-sm text-muted-foreground">{pendingAction.task.title}</p><p className="mt-1 text-xs text-muted-foreground">{t(pendingAction.action === 'cancel' ? 'uiAudit.taskLabels.currentTarget' : pendingAction.task.sourceType === 'qbittorrent' && pendingAction.task.stage === 'cancelling' ? 'qbittorrent.retryCancelHint' : 'tasks.dialogs.targetUnchanged', { target: taskTarget(pendingAction.task) })}</p>{pendingAction.task.sourceType === 'qbittorrent' && pendingAction.action === 'cancel' && <p className="mt-2 text-xs text-muted-foreground">{t('qbittorrent.cancelDescription')}</p>}<div className="mt-5 flex justify-end gap-2"><Button variant="outline" disabled={acting} onClick={() => setPendingAction(null)}>{t('tasks.actions.back')}</Button><Button variant={pendingAction.action === 'cancel' ? 'destructive' : 'default'} disabled={acting} onClick={() => void confirmAction()}>{acting && <IndeterminateSpinner label={t('tasks.loading.action')} size="sm" className="mr-2" />}{pendingAction.action === 'cancel' ? taskActionLabel(pendingAction.task, 'cancel') : pendingAction.task.sourceType === 'qbittorrent' && pendingAction.task.stage === 'cancelling' ? t('qbittorrent.retryCancel') : t('tasks.dialogs.confirmRetry')}</Button></div></div></Dialog>}

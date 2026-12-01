@@ -37,6 +37,6 @@ export function createUploadTargetSnapshot(
         accountId: storageConfig?.activeAccountId || null,
         accountName,
         folder: normalizedFolder,
-        label: `${providerLabel || (provider === 'local' ? tr('errors.services.storage.local') : provider)} / ${accountName || (provider === 'local' ? tr('errors.services.storage.localDirectory') : tr('errors.services.storage.currentAccount'))} / ${normalizedFolder || tr('errors.services.storage.root')}`,
+        label: `${providerLabel || (provider === 'local' ? tr('errors.services.storage.local') : provider)} / ${accountName || (provider === 'local' ? tr('errors.services.storage.localDirectory') : tr('errors.services.storage.currentAccount'))} / ${normalizedFolder || tr('appCopy.autoArchiveFolder')}`,
     };
 }

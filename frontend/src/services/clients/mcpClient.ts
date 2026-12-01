@@ -51,4 +51,6 @@ export const mcpClient = {
     revokeClient: (id: string) => request<unknown>(`/clients/${encodeURIComponent(id)}`, 'DELETE'),
     verify: (token: string) => request<McpConnectionResult>('/verify', 'POST', { token }),
     listAudit: (offset: number, limit: number) => request<{ items: McpAuditEntry[]; total: number }>(`/audit?offset=${offset}&limit=${limit}`),
+    deleteAudit: (id: string) => request<{ deletedCount: number }>(`/audit/${encodeURIComponent(id)}`, 'DELETE'),
+    clearAudit: () => request<{ deletedCount: number }>('/audit', 'DELETE'),
 };

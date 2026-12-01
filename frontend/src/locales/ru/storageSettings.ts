@@ -1,4 +1,6 @@
 export const storageSettings = {
+    webdavSecurityScope: 'Настройка применяется ко всем аккаунтам WebDAV и сохраняется сразу.',
+    callbackUnavailable: 'Авторизация OAuth недоступна. Настройте на сервере адрес обратного вызова и адрес веб-интерфейса.',
     title: 'Настройки хранилищ', add: 'Добавить хранилище',
     defaultBadge: 'По умолчанию',
     accounts: 'Подключённые хранилища', local: 'Локальное хранилище', localDescription: 'Файлы на диске этого сервера', localLocation: 'Путь и свободное место', setDefault: 'По умолчанию',

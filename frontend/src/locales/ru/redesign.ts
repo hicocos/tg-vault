@@ -21,6 +21,15 @@ export const redesign = {
     }
   },
   "subscriptionCenter": {
+    "sync": {
+      "title": "Состояние синхронизации",
+      "issue": "Ошибка недавней синхронизации",
+      "lastScan": "Последняя проверка",
+      "lastSuccess": "Последняя успешная синхронизация",
+      "nextScan": "Следующая проверка",
+      "notScheduled": "Не запланирована",
+      "cursor": "Обработка до сообщения #{{messageId}}"
+    },
     "table": {
       "subscription": "Подписка",
       "filter": "Фильтрация рекламы",

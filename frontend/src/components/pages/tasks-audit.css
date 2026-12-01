@@ -1,4 +1,6 @@
 /* Scoped task audit presentation; operations.css remains shared and untouched. */
+.op-tasks-page .op-archive-target { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; text-align: start; overflow-wrap: anywhere; }
+.op-tasks-page .op-archive-target svg { flex-shrink: 0; }
 .op-tasks-page .op-more-actions { margin-left: auto; max-width: 100%; text-align: end; }
 .op-tasks-page .op-more-actions > summary { cursor: pointer; color: hsl(var(--muted-foreground)); font-size: var(--tv-text-meta); padding: 8px 0; }
 .op-tasks-page .op-more-actions > button { max-width: 100%; white-space: normal; }
@@ -51,3 +53,12 @@
 .op-tasks-page .op-task-failure-reason { max-height: 8rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: hsl(var(--destructive)); margin: 6px 0; }
 .op-tasks-page .op-task-failure-link { display: block; overflow-wrap: anywhere; color: hsl(var(--primary)); text-decoration: underline; }
 .op-tasks-page .op-task-failure-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.op-tasks-page .audit-task-filter-toggle { display: none; }
+.op-tasks-page .audit-task-pagination { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 8px; padding: 12px 14px; border-top: 1px solid hsl(var(--border)); font-size: var(--tv-text-meta); }
+@media (max-width: 760px) {
+  .op-tasks-page .audit-task-filter-toggle { display: inline-flex; justify-self: start; }
+  .op-tasks-page .audit-task-filters-collapsed { display: none; }
+  .op-tasks-page .op-task-filters { padding-bottom: 10px; }
+  .op-tasks-page .audit-task-card .audit-task-primary-actions { order: 1; }
+  .op-tasks-page .audit-task-status .op-task-failures { flex-basis: 100%; }
+}

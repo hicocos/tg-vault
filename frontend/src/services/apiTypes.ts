@@ -13,7 +13,8 @@ export interface FileData {
     width?: number;
     height?: number;
     source?: string;
-    folder?: string;
+    folder?: string | null;
+    browseStorage?: string;
     created_at: string;
     is_favorite?: boolean;
 }
@@ -141,6 +142,7 @@ export interface UnifiedTaskList {
     total: number;
     returned: number;
     generatedAt: string;
+    summary: { all: number; active: number; attention: number; completed: number };
 }
 
 export interface TaskFailure {
@@ -211,6 +213,7 @@ export interface TelegramSubscriptionConfig {
 }
 
 export interface TelegramSubscriptionCreate extends TelegramSubscriptionConfig {
+    createOnly?: boolean;
     source: string;
     userId: string;
 }
@@ -275,6 +278,8 @@ export interface TaskFilters {
     status?: string;
     accountId?: string;
     limit?: number;
+    offset?: number;
+    quickFilter?: 'all' | 'active' | 'attention' | 'completed';
 }
 
 export interface TaskDismissalInput {
@@ -456,8 +461,8 @@ export interface StorageConfig {
     activeAccountName?: string;
     capabilities: StorageCapabilities;
     accounts: StorageAccount[];
-    redirectUri: string;
-    googleDriveRedirectUri: string;
+    redirectUri: string | null;
+    googleDriveRedirectUri: string | null;
     telegramUserDownloadEnabled?: boolean;
     telegramUserSessionReady?: boolean;
     telegramUserClientStatus?: { status: string; userId: string | null; username: string | null; checkedAt: string | null; lastError: string | null; action: string | null };
@@ -485,6 +490,7 @@ export interface FilesPage {
 }
 
 export interface FileQueryOptions {
+    storage?: string | null;
     cursor?: string | null;
     limit?: number;
     q?: string;

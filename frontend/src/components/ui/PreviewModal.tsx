@@ -21,9 +21,9 @@ interface PreviewModalProps {
     onNavigate?: (file: FileData) => void;
 }
 
-const resolveMediaErrorMessage = async (fileId: string, fallback: string): Promise<string> => {
+const resolveMediaErrorMessage = async (file: FileData, fallback: string): Promise<string> => {
     try {
-        const status = await fileApi.getMediaStatus(fileId);
+        const status = await fileApi.getMediaStatus(file.id, file.browseStorage);
         if (status.code === 'MEDIA_SOURCE_MISSING') return tr('files.ui.preview.sourceMissing');
         if (status.code === 'MEDIA_QUOTA_EXCEEDED') return tr('files.ui.preview.quotaExceeded');
         if (status.code === 'MEDIA_RATE_LIMITED') return tr('files.ui.preview.rateLimited');
@@ -53,7 +53,7 @@ const VideoPlayer = ({ file }: { file: FileData }) => {
 
     const handleDownload = async () => {
         try {
-            await fileApi.downloadFile(file.id, file.name);
+            await fileApi.downloadFile(file.id, file.name, file.browseStorage);
         } catch (error) {
             console.error("下载视频失败", error);
         }
@@ -116,7 +116,7 @@ const VideoPlayer = ({ file }: { file: FileData }) => {
                     setIsLoading(false);
                     setIsBuffering(false);
                     setHasError(true);
-                    void resolveMediaErrorMessage(file.id, tr('files.ui.preview.mediaUnavailable')).then(setErrorMessage);
+                    void resolveMediaErrorMessage(file, tr('files.ui.preview.mediaUnavailable')).then(setErrorMessage);
                 }}
             >
                 {t('files.ui.preview.videoUnsupported')}
@@ -184,7 +184,7 @@ const AudioPlayer = ({ file }: { file: FileData }) => {
                         onError={() => {
                             setIsLoading(false);
                             setHasError(true);
-                            void resolveMediaErrorMessage(file.id, tr('files.ui.preview.mediaUnavailable')).then(setErrorMessage);
+                            void resolveMediaErrorMessage(file, tr('files.ui.preview.mediaUnavailable')).then(setErrorMessage);
                         }}
                     >
                         {t('files.ui.preview.audioUnsupported')}
@@ -258,7 +258,7 @@ export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNa
         if (!file) return;
         try {
             setActionError(null);
-            await fileApi.downloadFile(file.id, file.name);
+            await fileApi.downloadFile(file.id, file.name, file.browseStorage);
         } catch (error) {
             console.error("下载失败", error);
             if (error instanceof ApiActionError && error.kind === 'unauthorized') authService.invalidateSession(error.status);
@@ -290,7 +290,7 @@ export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNa
         if (!file) return;
         try {
             setActionError(null);
-            const url = await fileApi.getOriginalFileLink(file.id);
+            const url = await fileApi.getOriginalFileLink(file.id, file.browseStorage);
             window.open(url, '_blank', 'noopener,noreferrer');
         } catch (error) {
             if (error instanceof ApiActionError && error.kind === 'unauthorized') authService.invalidateSession(error.status);
@@ -397,7 +397,7 @@ export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNa
                             onLoad={() => setImageLoaded(true)}
                             onError={() => {
                                 setImageError(true);
-                                void resolveMediaErrorMessage(file.id, t('files.ui.preview.mediaUnavailable')).then(setImageErrorMessage);
+                                void resolveMediaErrorMessage(file, t('files.ui.preview.mediaUnavailable')).then(setImageErrorMessage);
                             }}
                             className={`tv-preview-media tv-preview-media--image ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
                         />

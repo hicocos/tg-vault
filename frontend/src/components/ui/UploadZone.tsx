@@ -1,101 +1,104 @@
-import { useState, useCallback, useRef } from "react";
-import { UploadCloud, File as FileIcon } from "./icons";
-import { cn } from "../../lib/utils";
+import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
-import type { UploadCapabilities } from "../../services/api";
-import { IndeterminateSpinner } from "./IndeterminateSpinner";
+import { Check, FolderOpen, Upload } from "./icons";
+import { useBackground } from "../../hooks/useBackground";
 
 interface UploadZoneProps {
-    onDrop?: (files: File[]) => void;
+    onDrop: (files: File[]) => void;
     uploading?: boolean;
     uploadProgress?: number;
-    capabilities?: UploadCapabilities | null;
     destinationLabel?: string;
     disabled?: boolean;
+    batchFailed?: boolean;
 }
 
-export const UploadZone = ({ onDrop, uploading = false, uploadProgress = 0, destinationLabel, disabled = false }: UploadZoneProps) => {
-    const [isDragActive, setIsDragActive] = useState(false);
-    const fileInputRef = useRef<HTMLInputElement>(null);
-    const dragDepth = useRef(0);
+const isFileDrag = (event: DragEvent | globalThis.DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+
+export const UploadZone = ({ onDrop, uploading = false, uploadProgress = 0, destinationLabel, disabled = false, batchFailed = false }: UploadZoneProps) => {
     const { t } = useTranslation();
-    const chooseLabel = t('uiAudit.choose');
-    const progress = Math.max(0, Math.min(100, uploadProgress));
+    const { background } = useBackground();
+    const input = useRef<HTMLInputElement>(null);
+    const descriptionId = useId();
+    const [dragging, setDragging] = useState(false);
+    const [completed, setCompleted] = useState(false);
+    const wasUploading = useRef(uploading);
+    const progress = Math.max(0, Math.min(100, Math.round(uploadProgress)));
 
-    const handleDragEnter = useCallback((e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        dragDepth.current += 1;
-        if (!disabled) setIsDragActive(true);
-    }, [disabled]);
+    useEffect(() => {
+        const finished = wasUploading.current && !uploading && !batchFailed;
+        wasUploading.current = uploading;
+        setCompleted(finished);
+        if (finished) {
+            const timer = window.setTimeout(() => setCompleted(false), 1600);
+            return () => window.clearTimeout(timer);
+        }
+    }, [uploading, batchFailed]);
 
-    const handleDragLeave = useCallback((e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        dragDepth.current = Math.max(0, dragDepth.current - 1);
-        if (!dragDepth.current) setIsDragActive(false);
+    useEffect(() => {
+        const preventFileNavigation = (event: globalThis.DragEvent) => {
+            if (isFileDrag(event)) event.preventDefault();
+        };
+        const reset = () => setDragging(false);
+        window.addEventListener("dragover", preventFileNavigation);
+        window.addEventListener("drop", preventFileNavigation);
+        window.addEventListener("drop", reset);
+        window.addEventListener("dragend", reset);
+        return () => {
+            window.removeEventListener("dragover", preventFileNavigation);
+            window.removeEventListener("drop", preventFileNavigation);
+            window.removeEventListener("drop", reset);
+            window.removeEventListener("dragend", reset);
+        };
     }, []);
 
-    const handleDragOver = useCallback((e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-    }, []);
-
-    const handleDrop = useCallback((e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
-        dragDepth.current = 0;
-        setIsDragActive(false);
-        if (disabled) return;
-        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) onDrop?.(Array.from(e.dataTransfer.files));
-    }, [disabled, onDrop]);
-
-    const handleClick = () => {
-        if (!disabled) fileInputRef.current?.click();
+    const receive = (files: FileList | null) => {
+        if (!disabled && files?.length) onDrop(Array.from(files));
     };
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            handleClick();
-        }
-    };
-    const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-        if (!disabled && e.target.files && e.target.files.length > 0) {
-            onDrop?.(Array.from(e.target.files));
-            e.target.value = '';
-        }
-    };
+    const over = dragging && !disabled;
+    const status = over ? t("files.ui.uploadZone.release")
+        : uploading ? (progress > 0 ? t("upload.uploading", { percent: progress }) : t("files.ui.uploadZone.processing"))
+        : completed ? t("files.ui.uploadQueue.outcomeSuccess") : "";
 
     return (
-        <div
-            onDragEnter={handleDragEnter}
-            onDragLeave={handleDragLeave}
-            onDragOver={handleDragOver}
-            onDrop={handleDrop}
-            onClick={handleClick}
-            onKeyDown={handleKeyDown}
-            role="button"
-            tabIndex={disabled ? -1 : 0}
-            className={cn('op-drop-zone', isDragActive && 'is-dragging', disabled && 'is-disabled')}
-            aria-label={chooseLabel}
-            aria-disabled={disabled}
+        <div className="op-upload-drop" data-material={background} data-over={over} data-disabled={disabled}
+            onDragEnter={event => { if (isFileDrag(event)) { event.preventDefault(); setDragging(!disabled); } }}
+            onDragOver={event => {
+                if (!isFileDrag(event)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = disabled ? "none" : "copy";
+            }}
+            onDragLeave={event => {
+                if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragging(false);
+            }}
+            onDrop={event => {
+                if (!isFileDrag(event)) return;
+                event.preventDefault();
+                setDragging(false);
+                receive(event.dataTransfer.files);
+            }}
         >
-            <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileSelect} onClick={event => event.stopPropagation()} disabled={disabled} />
-            <div className="op-upload-symbol">
-                {uploading ? <IndeterminateSpinner label={t('files.ui.uploadZone.processing')} size="md" /> : <UploadCloud className="h-6 w-6" />}
+            <input type="file" ref={input} multiple hidden disabled={disabled} onChange={event => {
+                receive(event.currentTarget.files);
+                event.currentTarget.value = "";
+            }} />
+            <div className="op-upload-folio" aria-hidden="true">
+                <span className="op-upload-folio__back" />
+                <span className="op-upload-folio__sheet" />
+                <span className="op-upload-folio__front">{completed && !uploading && !over ? <Check weight="bold" /> : <Upload weight="bold" />}</span>
             </div>
-            <div className="op-drop-copy">
-                {uploading && <h3 role="status">{t('upload.uploading', { percent: progress })}</h3>}
-                <p>{uploading ? t('upload.keepUsing') : t('uiAudit.uploadHint')}</p>
+            <div className="op-upload-drop__copy">
+                <h3>{status || <>
+                    <span className="op-upload-drop__desktop-title">{t("app.dropTitle")}</span>
+                    <span className="op-upload-drop__touch-title">{t("upload.touchTitle")}</span>
+                </>}</h3>
+                <p id={descriptionId}>{t(uploading ? "upload.keepUsing" : "upload.anyFile")}</p>
+                {destinationLabel && <p className="op-upload-drop__target">{t("files.ui.uploadZone.destination", { destination: destinationLabel })}</p>}
             </div>
-            <span className="op-drop-choose"><FileIcon className="h-4 w-4" />{isDragActive ? t('files.ui.uploadZone.release') : chooseLabel}</span>
-            <p className="op-drop-support">{t('upload.anyFile')}<span className="op-drop-desktop-hint"> · {t('uiAudit.uploadDrag')}</span></p>
-            {destinationLabel && <small className="op-drop-target">{t('files.ui.uploadZone.destination', { destination: destinationLabel })}</small>}
-            {uploading && (
-                <div className="op-drop-progress op-progress" role="progressbar" aria-label={t('files.ui.uploadZone.processing')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
-                    <span style={{ width: `${progress}%` }} />
-                </div>
-            )}
+            <button className="op-upload-drop__pick" type="button" disabled={disabled} aria-describedby={descriptionId} onClick={() => input.current?.click()}>
+                <FolderOpen size={18} weight="bold" aria-hidden="true" />{t("uiAudit.choose")}
+            </button>
+            {uploading && <progress className="op-upload-drop__progress" max={100} value={progress} aria-label={t("files.ui.uploadZone.processing")} />}
+            <span className="sr-only" role="status">{status}</span>
         </div>
     );
 };

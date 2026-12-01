@@ -1,5 +1,5 @@
 import { Download, Eye, FileText, Image as ImageIcon, Music, Video, Star } from "./icons";
-import { useState, type SyntheticEvent, type MouseEvent, type TouchEvent, type KeyboardEvent } from "react";
+import { memo, useState, type SyntheticEvent, type MouseEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./Button";
 import { FileMenu } from "./FileMenu";
@@ -21,11 +21,11 @@ const FileIcon = ({ type }: { type: FileData["type"] }) => {
 
 interface FileCardProps {
     file: FileData;
-    onPreview?: () => void;
-    onDelete?: () => void;
-    onRename?: () => void;
-    onToggleFavorite?: () => void;
-    onMove?: () => void;
+    onPreview?: (file: FileData) => void;
+    onDelete?: (file: FileData) => void;
+    onRename?: (file: FileData) => void;
+    onToggleFavorite?: (id: string) => void;
+    onMove?: (file: FileData) => void;
     isSelectionMode?: boolean;
     isSelected?: boolean;
     onSelect?: (id: string) => void;
@@ -35,25 +35,26 @@ interface FileCardProps {
 // Keep every child action out of the card's mouse/touch long-press handlers.
 const stopPropagation = (event: SyntheticEvent) => event.stopPropagation();
 const childEvents = {
+    onPointerDown: stopPropagation, onPointerUp: stopPropagation,
     onMouseDown: stopPropagation, onMouseUp: stopPropagation,
     onTouchStart: stopPropagation, onTouchEnd: stopPropagation,
     onClick: stopPropagation, onContextMenu: stopPropagation,
 };
 
-export const FileCard = ({
+export const FileCard = memo(function FileCard({
     file, onPreview, onDelete, onRename, onToggleFavorite, onMove,
     isSelectionMode = false, isSelected = false, onSelect, viewMode = "grid",
-}: FileCardProps) => {
+}: FileCardProps) {
     const { t, i18n } = useTranslation();
     const copy = fileBrowserCopy(i18n.resolvedLanguage || i18n.language);
-    const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+    const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>();
     const [downloadError, setDownloadError] = useState<string | null>(null);
     const [failedThumbnail, setFailedThumbnail] = useState<string | null>(null);
 
     const handleDownload = async () => {
         try {
             setDownloadError(null);
-            await fileApi.downloadFile(file.id, file.name);
+            await fileApi.downloadFile(file.id, file.name, file.browseStorage);
         } catch (error: unknown) {
             console.error("Download failed", error);
             if (error instanceof ApiActionError && error.kind === 'unauthorized') authService.invalidateSession(error.status);
@@ -61,13 +62,16 @@ export const FileCard = ({
         }
     };
 
-    const handleCardClick = () => isSelectionMode ? onSelect?.(file.id) : onPreview?.();
-    const handleContextMenu = (event: MouseEvent | TouchEvent) => {
+    const rename = onRename && (() => onRename(file));
+    const remove = onDelete && (() => onDelete(file));
+    const move = onMove && (() => onMove(file));
+    const toggleFavorite = onToggleFavorite && (() => onToggleFavorite(file.id));
+    const handleCardClick = () => isSelectionMode ? onSelect?.(file.id) : onPreview?.(file);
+    const handleContextMenu = (event: MouseEvent) => {
         event.preventDefault();
         event.stopPropagation();
         if (isSelectionMode) return;
-        const point = 'touches' in event ? event.touches[0] : event;
-        setContextMenu({ x: point?.clientX ?? 0, y: point?.clientY ?? 0 });
+        setContextMenu({ x: event.clientX, y: event.clientY });
     };
     const longPressHandlers = useLongPress({
         onLongPress: handleContextMenu,
@@ -99,15 +103,7 @@ export const FileCard = ({
                 aria-pressed={isSelectionMode ? isSelected : undefined}
                 onKeyDown={handleCardKeyDown}
                 className={`tv-file-card tv-file-card--${viewMode}${isSelected ? ' is-selected' : ''}${!isMedia ? ' tv-file-card--document' : ''}`}
-                {...(!isSelectionMode ? {
-                    ...longPressHandlers,
-                    // AT activates role=button with a click and no pointer events.
-                    // Physical taps already run on mouse/touch release; ignore
-                    // their click (detail > 0) to avoid duplicate/long-press opens.
-                    onClick: (event: MouseEvent) => { if (event.detail === 0 && !contextMenu) handleCardClick(); },
-                    onMouseDown: (event: MouseEvent) => { if (event.button === 0) longPressHandlers.onMouseDown(event); },
-                    onMouseUp: (event: MouseEvent) => { if (event.button === 0) longPressHandlers.onMouseUp(event); },
-                } : { onClick: handleCardClick })}
+                {...(isSelectionMode ? { onClick: handleCardClick } : longPressHandlers)}
                 onContextMenu={handleContextMenu}
             >
                 <div className="tv-file-visual">
@@ -134,22 +130,22 @@ export const FileCard = ({
 
                 {!isSelectionMode && (
                     <div className="tv-file-actions" {...childEvents}>
-                        <Button variant={isMedia ? "outline" : "ghost"} size="sm" className="tv-file-preview" onClick={() => onPreview?.()} title={previewLabel}>
+                        <Button variant={isMedia ? "outline" : "ghost"} size="sm" className="tv-file-preview" onClick={() => onPreview?.(file)} title={previewLabel}>
                             {isMedia ? <Eye aria-hidden="true" /> : <FileText aria-hidden="true" />}<span>{previewLabel}</span>
                         </Button>
                         <Button variant={isMedia ? "ghost" : "outline"} size={isMedia ? "icon" : "sm"} className="tv-file-download" onClick={() => void handleDownload()} aria-label={t('files.ui.actions.download')} title={t('files.ui.actions.download')}>
                             <Download aria-hidden="true" />{!isMedia && <span>{t('files.ui.actions.download')}</span>}
                         </Button>
-                        <FileMenu name={file.name} onRename={onRename} onDownload={() => void handleDownload()} onDelete={onDelete} onToggleFavorite={onToggleFavorite} isFavorite={!!file.is_favorite} onMove={onMove} />
+                        <FileMenu name={file.name} onRename={rename} onDownload={() => void handleDownload()} onDelete={remove} onToggleFavorite={toggleFavorite} isFavorite={!!file.is_favorite} onMove={move} />
                     </div>
                 )}
                 {downloadError && <p role="alert" className="tv-file-error">{downloadError}</p>}
             </div>
-            <ContextMenu
+            {contextMenu !== undefined && <ContextMenu
                 x={contextMenu?.x ?? 0} y={contextMenu?.y ?? 0} isOpen={!!contextMenu}
                 onClose={() => setContextMenu(null)}
-                items={createFileMenuItems(t, onRename, () => void handleDownload(), onToggleFavorite, !!file.is_favorite, onDelete, onMove)}
-            />
+                items={createFileMenuItems(t, rename, () => void handleDownload(), toggleFavorite, !!file.is_favorite, remove, move)}
+            />}
         </>
     );
-};
+});

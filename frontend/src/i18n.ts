@@ -1,11 +1,16 @@
-import i18n from 'i18next';
+import i18n, { type BackendModule } from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import { DEFAULT_LOCALE, FALLBACK_LOCALE, localeRegistry, normalizeLocale, persistLocale, readInitialLocale } from './i18n/registry';
+import { DEFAULT_LOCALE, FALLBACK_LOCALE, localeDefinition, localeRegistry, normalizeLocale, persistLocale, readInitialLocale } from './i18n/registry';
 
-const resources = Object.fromEntries(await Promise.all(localeRegistry.map(async locale => [locale.code, { translation: await locale.load() }])));
+const catalogBackend: BackendModule = {
+  type: 'backend',
+  init() {},
+  read(language, _namespace, callback) {
+    localeDefinition(language).load().then(data => callback(null, data), error => callback(error, false));
+  },
+};
 
-await i18n.use(initReactI18next).init({
-  resources,
+await i18n.use(catalogBackend).use(initReactI18next).init({
   lng: readInitialLocale(),
   fallbackLng: FALLBACK_LOCALE,
   supportedLngs: localeRegistry.map(locale => locale.code),

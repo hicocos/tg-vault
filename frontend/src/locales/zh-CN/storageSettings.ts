@@ -1,4 +1,6 @@
 export const storageSettings = {
+    webdavSecurityScope: '适用于所有 WebDAV 账号，切换后立即保存。',
+    callbackUnavailable: 'OAuth 授权不可用，请在服务器上配置回调地址和前端来源。',
     title: '存储设置', add: '添加存储',
     defaultBadge: '默认',
     accounts: '已连接的存储', local: '本地存储', localDescription: '保存在当前服务器磁盘中', localLocation: '查看路径与可用空间', setDefault: '设为默认',

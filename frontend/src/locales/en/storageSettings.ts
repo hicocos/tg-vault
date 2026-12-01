@@ -1,4 +1,6 @@
 export const storageSettings = {
+    webdavSecurityScope: 'This setting applies to all WebDAV accounts and is saved immediately.',
+    callbackUnavailable: 'OAuth is unavailable. Configure the callback and frontend origins on the server.',
     title: 'Storage settings', add: 'Add storage',
     defaultBadge: 'Default',
     accounts: 'Connected storage', local: 'Local storage', localDescription: 'Files saved on this server’s disk', localLocation: 'View path and available space', setDefault: 'Set as default',

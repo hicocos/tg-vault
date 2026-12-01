@@ -5,27 +5,29 @@ import { Dialog } from '../ui/Dialog';
 import fileApi from '../../services/api';
 import type { StorageAccount, TelegramAdFilterMode, TelegramSubscription, TelegramSubscriptionConfig, TelegramSubscriptionFileFilterMode, TelegramSubscriptionFileType } from '../../services/apiTypes';
 import { errorMessage } from '../../services/unknownError';
-import { isUnauthorizedError } from '../../services/apiActionError';
+import { ApiActionError, isUnauthorizedError } from '../../services/apiActionError';
 import { SubscriptionFileTypeFields } from './SubscriptionFileTypeFields';
 
 const PROVIDERS: Record<string, string> = {
     google_drive: 'Google Drive', onedrive: 'OneDrive', s3: 'S3', aliyun_oss: 'OSS', webdav: 'WebDAV', openlist: 'OpenList',
 };
 
-export function SubscriptionEditor({ target, onClose, onSaved, onUnauthorized }: {
+export function SubscriptionEditor({ target, template, onClose, onSaved, onUnauthorized }: {
     target: TelegramSubscription | null;
+    template?: TelegramSubscription;
     onClose: () => void;
     onSaved: (subscription: TelegramSubscription) => Promise<void>;
     onUnauthorized?: () => void;
 }) {
     const { t } = useTranslation();
+    const initial = target || template;
     const [source, setSource] = useState(target?.source_original || target?.source || '');
-    const [userId, setUserId] = useState(String(target?.user_id || ''));
-    const [folder, setFolder] = useState(target?.folder_override || '');
-    const [destination, setDestination] = useState(target?.target_mode === 'fixed' ? target.target_account_id || (target.target_provider === 'local' ? 'local' : '') : 'follow_global');
-    const [mode, setMode] = useState<TelegramAdFilterMode>(target?.ad_filter_mode || 'off');
-    const [fileFilterMode, setFileFilterMode] = useState<TelegramSubscriptionFileFilterMode>(target?.file_filter_mode || 'all');
-    const [fileFilterTypes, setFileFilterTypes] = useState<TelegramSubscriptionFileType[]>(target?.file_filter_types || []);
+    const [userId, setUserId] = useState(String(initial?.user_id || ''));
+    const [folder, setFolder] = useState(initial?.folder_override || '');
+    const [destination, setDestination] = useState(initial?.target_mode === 'fixed' ? initial.target_account_id || (initial.target_provider === 'local' ? 'local' : '') : 'follow_global');
+    const [mode, setMode] = useState<TelegramAdFilterMode>(initial?.ad_filter_mode || 'off');
+    const [fileFilterMode, setFileFilterMode] = useState<TelegramSubscriptionFileFilterMode>(initial?.file_filter_mode || 'all');
+    const [fileFilterTypes, setFileFilterTypes] = useState<TelegramSubscriptionFileType[]>(initial?.file_filter_types || []);
     const [recipients, setRecipients] = useState<Array<{ userId: string }>>([]);
     const [accounts, setAccounts] = useState<StorageAccount[]>([]);
     const [loading, setLoading] = useState(true);
@@ -75,11 +77,12 @@ export function SubscriptionEditor({ target, onClose, onSaved, onUnauthorized }:
         try {
             const subscription = target
                 ? await fileApi.updateSubscriptionConfig(target.id, config)
-                : await fileApi.createSubscription({ ...config, source: source.trim(), userId });
+                : await fileApi.createSubscription({ ...config, source: source.trim(), userId, createOnly: template ? true : undefined });
             await onSaved(subscription);
         } catch (caught) {
             if (isUnauthorizedError(caught)) onUnauthorized?.();
-            setError(errorMessage(caught, t('subscriptionCenter.editor.saveFailed')));
+            setError(caught instanceof ApiActionError && caught.code === 'SUBSCRIPTION_EXISTS'
+                ? t('subscriptionCenter.editor.duplicateSource') : errorMessage(caught, t('subscriptionCenter.editor.saveFailed')));
         } finally { lock.current = false; setSaving(false); }
     };
 
@@ -87,7 +90,7 @@ export function SubscriptionEditor({ target, onClose, onSaved, onUnauthorized }:
         <form onSubmit={event => { event.preventDefault(); void save(); }}>
             <div className="tv-modal-header"><div className="tv-modal-heading">
                 <h3 id="subscription-editor-title" className="tv-modal-title">{t(creating ? 'subscriptionCenter.editor.add' : 'subscriptionCenter.editor.edit')}</h3>
-                <p id="subscription-editor-description" className="tv-modal-description">{t(creating ? 'subscriptionCenter.editor.createHint' : 'subscriptionCenter.editor.editHint')}</p>
+                <p id="subscription-editor-description" className="tv-modal-description">{template ? t('subscriptionCenter.editor.templateHint', { name: template.title || template.source }) : t(creating ? 'subscriptionCenter.editor.createHint' : 'subscriptionCenter.editor.editHint')}</p>
             </div></div>
             <div className="tv-modal-body space-y-4">
                 <label className="op-field"><span>{t('subscriptionCenter.editor.source')}</span><input className="tv-field op-input" value={source} onChange={event => setSource(event.target.value)} placeholder="https://t.me/channel" required readOnly={!creating} disabled={saving} /></label>

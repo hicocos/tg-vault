@@ -92,6 +92,8 @@
 .st-sheet .settings-field input { min-width: 0; width: 100%; min-height: 46px; padding: 10px 12px; }
 .st-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .st-field-help { color: hsl(var(--muted-foreground)); font-size: 12px; font-weight: 400; line-height: 1.65; }
+.st-webdav-security { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 12px; border: 1px solid hsl(var(--border)); border-radius: var(--tv-radius-control); overflow-wrap: anywhere; }
+.st-webdav-security .st-field-help { margin-top: 4px; }
 .st-checkbox { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; font-size: 13px; cursor: pointer; }
 .st-checkbox input { width: 20px; height: 20px; flex-shrink: 0; margin-top: 2px; }
 .st-checkbox small { display: block; color: hsl(var(--muted-foreground)); font-size: 12px; margin-top: 4px; }

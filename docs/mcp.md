@@ -28,7 +28,7 @@ MCP_PUBLIC_URL=https://api.example.com/mcp
 
 ### 创建客户端
 
-在 Web「设置 → AI 接入」中：
+在 Web 主导航的「管理 → AI 接入」中：
 
 1. 开启「允许 AI Agent 连接」。
 2. 创建客户端，逐项选择权限、存储账户和到期时间。

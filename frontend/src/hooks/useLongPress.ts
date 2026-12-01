@@ -1,115 +1,47 @@
-import { useCallback, useRef, useState } from 'react';
+import { useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
 
 interface LongPressOptions {
-  threshold?: number;
-  onLongPress?: (e: any) => void;
-  onClick?: (e: any) => void;
-  moveTolerance?: number;
+  threshold: number;
+  onLongPress: (event: PointerEvent) => void;
+  onClick: () => void;
 }
 
-export const useLongPress = ({
-  threshold = 500,
-  onLongPress,
-  onClick,
-  moveTolerance = 12,
-}: LongPressOptions = {}) => {
-  const [longPressTriggered, setLongPressTriggered] = useState(false);
-  const timeoutRef = useRef<any>(null);
-  const touchStartPos = useRef<{ x: number, y: number } | null>(null);
-  const movedRef = useRef(false);
-  const longPressTriggeredRef = useRef(false);
-  const lastTouchTimeRef = useRef(0);
+export function useLongPress({ threshold, onLongPress, onClick }: LongPressOptions) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const suppressClick = useRef(false);
 
-  const getPoint = (event: any) => {
-    const point = event.touches?.[0] || event.changedTouches?.[0] || event;
-    return {
-      x: point?.clientX ?? 0,
-      y: point?.clientY ?? 0,
-    };
-  };
+  function stopTracking() {
+    clearTimeout(timer.current);
+    start.current = null;
+  }
 
-  const cancelTimer = useCallback(() => {
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
-    }
-  }, []);
-
-  const start = useCallback(
-    (event: any) => {
-      // Touch devices fire synthetic mouse events after touch events. Ignore those
-      // so one finger gesture cannot become two clicks.
-      if (event.type?.startsWith('mouse') && Date.now() - lastTouchTimeRef.current < 700) {
-        return;
-      }
-
-      const point = getPoint(event);
-      touchStartPos.current = point;
-      movedRef.current = false;
-      longPressTriggeredRef.current = false;
-      setLongPressTriggered(false);
-
-      cancelTimer();
-      timeoutRef.current = setTimeout(() => {
-        if (movedRef.current) return;
-        onLongPress?.(event);
-        longPressTriggeredRef.current = true;
-        setLongPressTriggered(true);
-      }, threshold);
-    },
-    [cancelTimer, onLongPress, threshold]
-  );
-
-  const move = useCallback(
-    (event: any) => {
-      if (!touchStartPos.current) return;
-
-      const point = getPoint(event);
-      const deltaX = Math.abs(point.x - touchStartPos.current.x);
-      const deltaY = Math.abs(point.y - touchStartPos.current.y);
-
-      // If user moves, treat it as scrolling/dragging, not a tap.
-      if (deltaX > moveTolerance || deltaY > moveTolerance) {
-        movedRef.current = true;
-        cancelTimer();
-      }
-    },
-    [cancelTimer, moveTolerance]
-  );
-
-  const clear = useCallback(
-    (event: any, shouldTriggerClick = true) => {
-      if (event.type?.startsWith('mouse') && Date.now() - lastTouchTimeRef.current < 700) {
-        return;
-      }
-
-      if (event.type?.startsWith('touch')) {
-        lastTouchTimeRef.current = Date.now();
-      }
-
-      cancelTimer();
-
-      const shouldClick = shouldTriggerClick && !movedRef.current && !longPressTriggeredRef.current && !longPressTriggered;
-      if (shouldClick) {
-        onClick?.(event);
-      }
-
-      setLongPressTriggered(false);
-      longPressTriggeredRef.current = false;
-      movedRef.current = false;
-      touchStartPos.current = null;
-    },
-    [cancelTimer, longPressTriggered, onClick]
-  );
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   return {
-    onMouseDown: (e: any) => start(e),
-    onMouseMove: (e: any) => move(e),
-    onMouseUp: (e: any) => clear(e),
-    onMouseLeave: (e: any) => clear(e, false),
-    onTouchStart: (e: any) => start(e),
-    onTouchMove: (e: any) => move(e),
-    onTouchCancel: (e: any) => clear(e, false),
-    onTouchEnd: (e: any) => clear(e),
+    onPointerDown(event: PointerEvent) {
+      if (!event.isPrimary || event.button !== 0) return;
+      stopTracking();
+      suppressClick.current = false;
+      start.current = { x: event.clientX, y: event.clientY };
+      timer.current = setTimeout(() => {
+        suppressClick.current = true;
+        onLongPress(event);
+      }, threshold);
+    },
+    onPointerMove(event: PointerEvent) {
+      if (!start.current) return;
+      if (Math.abs(event.clientX - start.current.x) > 12 || Math.abs(event.clientY - start.current.y) > 12) {
+        suppressClick.current = true;
+        stopTracking();
+      }
+    },
+    onPointerUp: stopTracking,
+    onPointerCancel: stopTracking,
+    onPointerLeave: stopTracking,
+    onClick(event: MouseEvent) {
+      // Activate after the native click is dispatched so its release cannot hit the next folder.
+      if (event.detail === 0 || !suppressClick.current) onClick();
+    },
   };
-};
+}

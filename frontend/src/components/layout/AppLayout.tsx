@@ -1,7 +1,7 @@
 import { aboutCopy } from '../pages/AboutPage';
 import React, { useEffect, useRef, useState } from "react";
 import { MotionConfig } from "framer-motion";
-import { Folder, Settings, Menu, X, Star, LogOut, ListChecks, ListFilter, Monitor, Moon, Sun, UploadCloud, ExternalLink, Sparkles, CircleHelp, Download } from "../ui/icons";
+import { Folder, Settings, Menu, X, Star, LogOut, ListChecks, ListFilter, Monitor, Moon, Sun, UploadCloud, ExternalLink, Sparkles, CircleHelp, Download, Network } from "../ui/icons";
 import { cn } from "../../lib/utils";
 import { useTranslation } from "react-i18next";
 import { normalizeLocale } from "../../i18n/registry";
@@ -201,6 +201,7 @@ export const AppLayout = ({ children, activeCategory, onCategoryChange, storageS
         { id: "tasks", href: "/tasks", icon: ListChecks, label: t("sidebar.tasks") },
         ...(qbittorrentEnabled ? [{ id: 'downloads', href: '/downloads', icon: Download, label: t('qbittorrent.nav') }] : []),
         { id: "subscriptions", href: "/subscriptions", icon: ListFilter, label: t('sidebar.subscriptions') },
+        { id: "mcp", href: "/ai-access", icon: Network, label: t("mcp.nav") },
         { id: "settings", href: "/settings/general", icon: Settings, label: t("sidebar.settings") },
         { id: "about", href: "/about", icon: CircleHelp, label: aboutCopy[normalizeLocale(i18n.resolvedLanguage || i18n.language)].title },
     ];
@@ -230,7 +231,7 @@ export const AppLayout = ({ children, activeCategory, onCategoryChange, storageS
                         <span className="tv-nav-group">{copy.workspace}</span>
                         {categories.map(cat => (
                             <React.Fragment key={cat.id}>
-                                {cat.id === 'settings' && <span className="tv-nav-group">{copy.management}</span>}
+                                {cat.id === 'mcp' && <span className="tv-nav-group">{copy.management}</span>}
                                 <SidebarItem {...cat} isActive={activeCategory === cat.id} onNavigate={onCategoryChange ? () => handleTabClick(cat.id) : undefined} />
                             </React.Fragment>
                         ))}

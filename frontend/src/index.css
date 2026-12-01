@@ -234,156 +234,434 @@ dialog { margin: auto; }
 :root:not([data-background='glass']) :is(body,.tv-textured-canvas,.tv-textured-chrome)::before,
 :root:not([data-background='glass']) :is(body,.tv-textured-canvas,.tv-textured-chrome)::after { display:none; }
 
+/* ==========================================================================
+   Liquid Glass Theme (`[data-background='glass']`)
+   Faithfully engineered after 0kzh/glisse (Apple iOS 26 / macOS Tahoe):
+   - Neutral crystal frost (`--tv-lg-glass`) with optical brightness + saturation finish
+   - High-DPI SDF painted specular rims (`--tv-lg-rim`) & Snell's law bezel refraction (`--tv-lg-filter`)
+   - True glass-on-glass hierarchy (`[data-lg-within]`) eliminating muddy nested backdrop-filters
+   - Floating macOS Tahoe chrome with live scroll-under-bar refraction & pointer specular glow
+   ========================================================================== */
 :root[data-background='glass'] {
- --background: 220 42% 95%;
- --foreground: 220 45% 13%;
+ --background: 218 48% 96%;
+ --foreground: 222 47% 11%;
  --card: 0 0% 100%;
- --card-foreground: 220 45% 13%;
- --popover: 220 40% 99%;
- --popover-foreground: 220 45% 13%;
- --primary: 214 88% 48%;
+ --card-foreground: 222 47% 11%;
+ --popover: 220 45% 99%;
+ --popover-foreground: 222 47% 11%;
+ --primary: 211 100% 45%;
  --primary-foreground: 0 0% 100%;
- --secondary: 216 45% 93%;
- --secondary-foreground: 218 44% 22%;
- --muted: 216 40% 94%;
- --muted-foreground: 218 22% 37%;
- --accent: 214 78% 92%;
- --accent-foreground: 215 80% 30%;
- --border: 216 34% 85%;
- --input: 216 30% 78%;
- --ring: 214 88% 48%;
- --radius: 0.875rem;
- --tv-radius-panel: 18px;
- --tv-radius-control: 11px;
+ --secondary: 216 38% 94%;
+ --secondary-foreground: 220 44% 18%;
+ --muted: 216 34% 94%;
+ --muted-foreground: 218 20% 38%;
+ --accent: 211 96% 93%;
+ --accent-foreground: 212 92% 32%;
+ --destructive: 358 84% 52%;
+ --destructive-foreground: 0 0% 100%;
+ --border: 216 28% 85%;
+ --input: 216 26% 79%;
+ --ring: 211 100% 48%;
+ --radius: 1rem;
+ --tv-radius-panel: 20px;
+ --tv-radius-control: 12px;
  --tv-radius-badge: 8px;
- --tv-canvas: #e6eefb;
- --tv-ink: #122036;
- --tv-muted: #465975;
- --tv-line: rgba(18, 38, 72, 0.085);
- --tv-primary: #1565df;
- --tv-primary-hover: #1052b8;
- --tv-surface: rgba(218, 233, 251, 0.24);
- --tv-chrome: rgba(222, 237, 252, 0.28);
- --tv-glass-card-bg: linear-gradient(145deg, rgba(231, 242, 255, 0.28) 0%, rgba(202, 224, 247, 0.16) 100%);
- --tv-glass-chrome-bg: linear-gradient(160deg, rgba(229, 241, 255, 0.34) 0%, rgba(206, 228, 249, 0.22) 100%);
- --tv-glass-block-bg: linear-gradient(145deg, rgba(227, 241, 255, 0.20) 0%, rgba(196, 220, 246, 0.10) 100%);
- --tv-glass-inset-bg: rgba(213, 233, 252, 0.18);
- --tv-glass-control-bg: rgba(232, 244, 255, 0.30);
- --tv-glass-control-hover: rgba(238, 247, 255, 0.44);
- --tv-glass-float-bg: linear-gradient(145deg, rgba(234, 244, 255, 0.84) 0%, rgba(216, 233, 250, 0.76) 100%);
- --tv-glass-border: rgba(255, 255, 255, 0.42);
- --tv-glass-block-border: rgba(255, 255, 255, 0.30);
- --tv-glass-divider: rgba(18, 38, 72, 0.10);
- --tv-shadow: 0 12px 34px -6px rgba(20, 44, 82, 0.08), 0 2px 6px rgba(20, 44, 82, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.50), inset 1px 0 0 rgba(255, 255, 255, 0.22);
- --tv-glass-block-shadow: 0 4px 14px -2px rgba(20, 44, 82, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.32);
- --tv-mesh-base: #d4e3ff;
+
+ --tv-canvas: #ebf1fc;
+ --tv-ink: #0f1c30;
+ --tv-muted: #4b5d78;
+ --tv-line: rgb(15 28 54 / 0.085);
+ --tv-primary: #0071eb;
+ --tv-primary-hover: #005ec4;
+ --tv-overlay: rgb(10 22 44 / 0.28);
+ --tv-success-bg: rgb(26 168 88 / 0.13);
+ --tv-success: #167943;
+ --tv-warning-bg: rgb(235 154 18 / 0.15);
+ --tv-warning: #8a5608;
+ --tv-danger-bg: rgb(255 56 60 / 0.12);
+ --tv-danger: #c8232c;
+
+ /* Glisse optical material tokens */
+ --tv-lg-glass: rgb(255 255 255 / 0.46);
+ --tv-lg-glass-hover: rgb(255 255 255 / 0.60);
+ --tv-lg-glass-active: rgb(238 243 252 / 0.78);
+ --tv-lg-glass-clear: rgb(255 255 255 / 0.30);
+ --tv-lg-sidebar-glass: rgb(240 245 253 / 0.44);
+ --tv-lg-topbar-glass: rgb(246 250 255 / 0.52);
+ --tv-lg-topbar-scrolled: rgb(248 251 255 / 0.68);
+ --tv-lg-float-glass: rgb(248 251 255 / 0.66);
+ --tv-lg-sticky-cell: rgb(242 247 255 / 0.84);
+ --tv-lg-field-glass: rgb(255 255 255 / 0.48);
+ --tv-lg-field-glass-hover: rgb(255 255 255 / 0.66);
+ --tv-lg-field-glass-active: rgb(238 242 250 / 0.82);
+ --tv-lg-within: rgb(15 28 54 / 0.042);
+ --tv-lg-within-elevated: rgb(255 255 255 / 0.54);
+ --tv-lg-within-hover: rgb(255 255 255 / 0.76);
+ --tv-lg-within-border: rgb(15 28 54 / 0.085);
+ --tv-lg-edge: rgb(15 28 54 / 0.095);
+ --tv-lg-rim-shine: 0.62;
+ --tv-lg-field-shine: 0.62;
+ --tv-lg-field-outline: rgb(15 28 54 / 0.075);
+ --tv-lg-field-shade: rgb(15 28 54 / 0.085);
+ --tv-lg-field-inner: rgb(15 28 54 / 0.018);
+ --tv-lg-blur: 20px;
+ --tv-lg-float-blur: 28px;
+ --tv-lg-field-blur: 14px;
+ --tv-lg-gain: 1.03;
+ --tv-lg-saturate: 1.88;
+ --tv-lg-field-gain: 1.02;
+ --tv-lg-field-saturate: 1.95;
+ --tv-lg-finish: brightness(var(--tv-lg-gain)) saturate(var(--tv-lg-saturate));
+ --tv-lg-field-finish: brightness(var(--tv-lg-field-gain)) saturate(var(--tv-lg-field-saturate));
+ --tv-lg-bend: 1.55;
+ --tv-lg-dispersion: 0.58;
+ --tv-lg-segment-track: rgb(15 28 54 / 0.068);
+ --tv-lg-segment-thumb: rgb(255 255 255 / 0.95);
+ --tv-lg-highlight: rgb(15 28 54 / 0.062);
+ --tv-lg-selection: rgb(0 113 235 / 0.11);
+ --tv-lg-selection-strong: linear-gradient(135deg, rgb(0 113 235 / 0.16), rgb(0 113 235 / 0.07));
+ --tv-lg-pointer-glow: rgb(255 255 255 / 0.36);
+ --tv-lg-pointer-glow-mid: rgb(255 255 255 / 0.12);
+ --tv-lg-fill: #007aff;
+ --tv-lg-fill-deep: #0062d6;
+ --tv-lg-on: #34c759;
+
+ /* Compatibility aliases used across pages */
+ --tv-surface: var(--tv-lg-glass);
+ --tv-chrome: var(--tv-lg-sidebar-glass);
+ --tv-glass-border: rgb(255 255 255 / 0.58);
+ --tv-glass-block-border: rgb(15 28 54 / 0.085);
+ --tv-glass-divider: rgb(15 28 54 / 0.085);
+ --tv-shadow: 0 12px 36px -8px rgb(15 30 62 / 0.085), 0 2px 8px rgb(15 30 62 / 0.035);
+ --tv-lg-fallback-rim: inset 0 1px 0 rgb(255 255 255 / 0.68), inset 0 0 0 0.5px rgb(15 28 54 / 0.075);
+ --tv-glass-block-shadow: 0 2px 8px -2px rgb(15 30 62 / 0.04), inset 0 1px 0 rgb(255 255 255 / 0.62);
+ --tv-lg-control-drop: 0 1px 3px rgb(15 30 62 / 0.05);
+ --tv-lg-float-shadow: 0 24px 64px -10px rgb(12 26 56 / 0.20), 0 6px 18px rgb(12 26 56 / 0.07);
+
+ /* Luminous atmospheric aurora & caustic canvas */
+ --tv-mesh-base: #e9f0fc;
  --tv-mesh:
-  radial-gradient(circle at 34% 22%, hsl(206 98% 66% / 0.85) 0px, transparent 42%),
-  radial-gradient(circle at 72% 28%, hsl(262 92% 76% / 0.82) 0px, transparent 44%),
-  radial-gradient(circle at 52% 62%, hsl(328 88% 80% / 0.72) 0px, transparent 46%),
-  radial-gradient(circle at 82% 76%, hsl(174 84% 66% / 0.78) 0px, transparent 44%),
-  radial-gradient(circle at 18% 78%, hsl(224 94% 74% / 0.80) 0px, transparent 45%),
-  radial-gradient(circle at 58% 12%, hsl(32 95% 80% / 0.65) 0px, transparent 38%);
- --tv-mesh-opacity: .68;
- --tv-texture-opacity: .18;
- --tv-glass-selection-bg: linear-gradient(135deg, hsl(var(--primary) / 0.20), hsl(var(--primary) / 0.08));
- --tv-glass-float-blur: blur(28px) saturate(195%);
- --tv-glass-blur: blur(22px) saturate(185%);
- --tv-glass-block-blur: blur(14px) saturate(165%);
-}
-:root.dark[data-background='glass'] {
- --background: 224 38% 8%;
- --foreground: 214 40% 96%;
- --card: 222 32% 14%;
- --card-foreground: 214 40% 96%;
- --popover: 222 32% 16%;
- --popover-foreground: 214 40% 96%;
- --primary: 212 96% 68%;
- --primary-foreground: 222 48% 10%;
- --secondary: 220 28% 19%;
- --secondary-foreground: 214 38% 90%;
- --muted: 220 26% 17%;
- --muted-foreground: 215 22% 73%;
- --accent: 216 42% 25%;
- --accent-foreground: 210 90% 90%;
- --border: 217 26% 26%;
- --input: 217 26% 32%;
- --ring: 212 96% 68%;
- --tv-canvas: #090e1a;
- --tv-ink: #f1f5f9;
- --tv-muted: #9fb2cc;
- --tv-line: rgba(255, 255, 255, 0.085);
- --tv-primary: #66b2ff;
- --tv-primary-hover: #8fc7ff;
- --tv-surface: rgba(22, 32, 54, 0.46);
- --tv-chrome: rgba(15, 23, 40, 0.50);
- --tv-glass-card-bg: linear-gradient(145deg, rgba(34, 48, 78, 0.56) 0%, rgba(18, 27, 46, 0.38) 100%);
- --tv-glass-chrome-bg: linear-gradient(160deg, rgba(24, 35, 58, 0.62) 0%, rgba(14, 21, 37, 0.44) 100%);
- --tv-glass-block-bg: linear-gradient(145deg, rgba(40, 56, 88, 0.46) 0%, rgba(22, 33, 56, 0.30) 100%);
- --tv-glass-inset-bg: rgba(30, 44, 70, 0.44);
- --tv-glass-control-bg: rgba(34, 49, 78, 0.50);
- --tv-glass-control-hover: rgba(46, 65, 102, 0.68);
- --tv-glass-float-bg: linear-gradient(145deg, rgba(30, 43, 70, 0.82) 0%, rgba(18, 27, 46, 0.72) 100%);
- --tv-glass-border: rgba(255, 255, 255, 0.14);
- --tv-glass-block-border: rgba(255, 255, 255, 0.10);
- --tv-glass-divider: rgba(255, 255, 255, 0.08);
- --tv-shadow: 0 14px 38px -6px rgba(2, 6, 16, 0.48), 0 4px 12px rgba(2, 6, 16, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 1px 0 0 rgba(255, 255, 255, 0.06);
- --tv-glass-block-shadow: 0 4px 16px -2px rgba(2, 6, 16, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.09);
- --tv-mesh-base: #0d1629;
- --tv-mesh:
-  radial-gradient(circle at 32% 24%, hsl(214 94% 54% / 0.75) 0px, transparent 44%),
-  radial-gradient(circle at 74% 26%, hsl(268 82% 56% / 0.70) 0px, transparent 44%),
-  radial-gradient(circle at 50% 64%, hsl(324 76% 52% / 0.52) 0px, transparent 46%),
-  radial-gradient(circle at 80% 76%, hsl(178 84% 42% / 0.65) 0px, transparent 45%),
-  radial-gradient(circle at 20% 78%, hsl(228 86% 54% / 0.68) 0px, transparent 45%),
-  radial-gradient(circle at 58% 16%, hsl(28 92% 54% / 0.45) 0px, transparent 38%);
- --tv-mesh-opacity: .38;
- --tv-texture-opacity: .07;
- --tv-glass-blur: blur(24px) saturate(180%);
- --tv-glass-block-blur: blur(16px) saturate(160%);
+  radial-gradient(ellipse 56% 50% at 22% 18%, hsl(204 98% 68% / 0.78) 0%, transparent 72%),
+  radial-gradient(ellipse 52% 48% at 78% 20%, hsl(256 92% 79% / 0.72) 0%, transparent 72%),
+  radial-gradient(ellipse 58% 52% at 54% 58%, hsl(330 88% 84% / 0.58) 0%, transparent 74%),
+  radial-gradient(ellipse 50% 48% at 84% 80%, hsl(172 82% 68% / 0.68) 0%, transparent 72%),
+  radial-gradient(ellipse 54% 50% at 14% 82%, hsl(220 94% 76% / 0.72) 0%, transparent 72%),
+  radial-gradient(ellipse 42% 38% at 56% 10%, hsl(34 96% 82% / 0.56) 0%, transparent 70%);
+ --tv-caustic-sheen:
+  linear-gradient(125deg, transparent 18%, rgb(255 255 255 / 0.46) 38%, transparent 56%, rgb(255 255 255 / 0.28) 76%, transparent 92%);
+ --tv-mesh-opacity: 0.82;
+ --tv-texture-opacity: 1;
 }
 
-/* 1. Canvas & Chrome (Window Shell, Sidebar, Topbar) */
+:root.dark[data-background='glass'] {
+ --background: 224 42% 7%;
+ --foreground: 214 36% 96%;
+ --card: 222 30% 13%;
+ --card-foreground: 214 36% 96%;
+ --popover: 222 32% 15%;
+ --popover-foreground: 214 36% 96%;
+ --primary: 210 100% 66%;
+ --primary-foreground: 222 48% 9%;
+ --secondary: 220 26% 18%;
+ --secondary-foreground: 214 34% 91%;
+ --muted: 220 24% 16%;
+ --muted-foreground: 215 20% 72%;
+ --accent: 215 44% 24%;
+ --accent-foreground: 210 92% 90%;
+ --destructive: 358 88% 64%;
+ --destructive-foreground: 0 0% 100%;
+ --border: 218 24% 26%;
+ --input: 218 24% 32%;
+ --ring: 210 100% 66%;
+
+ --tv-canvas: #070b14;
+ --tv-ink: #f4f7fc;
+ --tv-muted: #9eb1cb;
+ --tv-line: rgb(255 255 255 / 0.085);
+ --tv-primary: #4da3ff;
+ --tv-primary-hover: #7abeff;
+ --tv-overlay: rgb(2 5 14 / 0.54);
+ --tv-success-bg: rgb(48 209 88 / 0.16);
+ --tv-success: #6ce08e;
+ --tv-warning-bg: rgb(255 179 64 / 0.16);
+ --tv-warning: #f5ca74;
+ --tv-danger-bg: rgb(255 69 58 / 0.18);
+ --tv-danger: #ff948d;
+
+ --tv-lg-glass: rgb(24 30 46 / 0.58);
+ --tv-lg-glass-hover: rgb(34 42 64 / 0.66);
+ --tv-lg-glass-active: rgb(46 56 82 / 0.74);
+ --tv-lg-glass-clear: rgb(18 24 38 / 0.44);
+ --tv-lg-sidebar-glass: rgb(14 18 30 / 0.62);
+ --tv-lg-topbar-glass: rgb(18 24 38 / 0.64);
+ --tv-lg-topbar-scrolled: rgb(20 27 44 / 0.76);
+ --tv-lg-float-glass: rgb(22 28 42 / 0.80);
+ --tv-lg-sticky-cell: rgb(18 25 40 / 0.88);
+ --tv-lg-field-glass: rgb(62 74 102 / 0.34);
+ --tv-lg-field-glass-hover: rgb(78 92 126 / 0.44);
+ --tv-lg-field-glass-active: rgb(94 110 148 / 0.52);
+ --tv-lg-within: rgb(255 255 255 / 0.05);
+ --tv-lg-within-elevated: rgb(255 255 255 / 0.075);
+ --tv-lg-within-hover: rgb(255 255 255 / 0.13);
+ --tv-lg-within-border: rgb(255 255 255 / 0.09);
+ --tv-lg-edge: rgb(255 255 255 / 0.10);
+ --tv-lg-rim-shine: 0.22;
+ --tv-lg-field-shine: 0.28;
+ --tv-lg-field-outline: rgb(0 0 0 / 0.30);
+ --tv-lg-field-shade: rgb(0 0 0 / 0.26);
+ --tv-lg-field-inner: transparent;
+ --tv-lg-blur: 22px;
+ --tv-lg-float-blur: 30px;
+ --tv-lg-field-blur: 16px;
+ --tv-lg-gain: 1.09;
+ --tv-lg-saturate: 1.75;
+ --tv-lg-field-gain: 1.10;
+ --tv-lg-field-saturate: 1.72;
+ --tv-lg-segment-track: rgb(0 0 0 / 0.28);
+ --tv-lg-segment-thumb: rgb(255 255 255 / 0.18);
+ --tv-lg-highlight: rgb(255 255 255 / 0.095);
+ --tv-lg-selection: rgb(77 163 255 / 0.17);
+ --tv-lg-selection-strong: linear-gradient(135deg, rgb(77 163 255 / 0.22), rgb(77 163 255 / 0.09));
+ --tv-lg-pointer-glow: rgb(255 255 255 / 0.14);
+ --tv-lg-pointer-glow-mid: rgb(255 255 255 / 0.045);
+ --tv-lg-fill: #0a84ff;
+ --tv-lg-fill-deep: #0066db;
+ --tv-lg-on: #30d158;
+
+ --tv-glass-border: rgb(255 255 255 / 0.15);
+ --tv-glass-block-border: rgb(255 255 255 / 0.095);
+ --tv-glass-divider: rgb(255 255 255 / 0.08);
+ --tv-shadow: 0 16px 42px -8px rgb(0 0 0 / 0.52), 0 4px 12px rgb(0 0 0 / 0.28);
+ --tv-lg-fallback-rim: inset 0 1px 0 rgb(255 255 255 / 0.15), inset 0 0 0 0.5px rgb(255 255 255 / 0.09);
+ --tv-glass-block-shadow: 0 4px 14px -2px rgb(0 0 0 / 0.26), inset 0 1px 0 rgb(255 255 255 / 0.08);
+ --tv-lg-control-drop: 0 2px 6px rgb(0 0 0 / 0.24);
+ --tv-lg-float-shadow: 0 28px 72px -8px rgb(0 0 0 / 0.70), 0 8px 24px rgb(0 0 0 / 0.42);
+
+ --tv-mesh-base: #080d1a;
+ --tv-mesh:
+  radial-gradient(ellipse 56% 50% at 24% 20%, hsl(214 96% 54% / 0.64) 0%, transparent 72%),
+  radial-gradient(ellipse 52% 48% at 76% 22%, hsl(266 86% 58% / 0.58) 0%, transparent 72%),
+  radial-gradient(ellipse 56% 50% at 52% 62%, hsl(326 78% 52% / 0.40) 0%, transparent 74%),
+  radial-gradient(ellipse 50% 48% at 82% 78%, hsl(178 86% 42% / 0.52) 0%, transparent 72%),
+  radial-gradient(ellipse 54% 50% at 16% 80%, hsl(228 88% 56% / 0.56) 0%, transparent 72%),
+  radial-gradient(ellipse 40% 36% at 58% 14%, hsl(28 92% 54% / 0.32) 0%, transparent 70%);
+ --tv-caustic-sheen:
+  linear-gradient(125deg, transparent 20%, rgb(140 190 255 / 0.08) 40%, transparent 58%, rgb(190 150 255 / 0.06) 78%, transparent 94%);
+ --tv-mesh-opacity: 0.56;
+ --tv-texture-opacity: 1;
+}
+
+/* 0. Unified Single-Pass Aurora & Caustic Canvas
+   Avoid duplicate fixed backdrop layers or intermediate `isolation: isolate` roots
+   that would block `backdrop-filter` from sampling the live aurora wallpaper. */
+:root[data-background='glass'] body::before {
+ z-index: -2;
+}
+:root[data-background='glass'] body::after {
+ z-index: -1;
+ background-image: var(--tv-caustic-sheen);
+ background-size: 100% 100%;
+ background-position: center;
+ background-repeat: no-repeat;
+}
 :root[data-background='glass'] :is(.tv-shell, .tv-login-page) {
- --tv-mesh-opacity: .68;
- --tv-texture-opacity: .18;
+ background-color: transparent;
 }
-:root.dark[data-background='glass'] :is(.tv-shell, .tv-login-page) {
- --tv-mesh-opacity: .38;
- --tv-texture-opacity: .07;
+:root[data-background='glass'] .tv-textured-canvas {
+ isolation: auto;
 }
-:root[data-background='glass'] .tv-textured-chrome::before,
-:root[data-background='glass'] .tv-textured-chrome::after {
+:root[data-background='glass'] :is(.tv-textured-canvas, .tv-textured-chrome)::before,
+:root[data-background='glass'] :is(.tv-textured-canvas, .tv-textured-chrome)::after {
  display: none;
 }
-:root[data-background='glass'] .tv-textured-chrome {
- background: var(--tv-glass-chrome-bg);
- -webkit-backdrop-filter: var(--tv-glass-blur);
- backdrop-filter: var(--tv-glass-blur);
- border-color: var(--tv-glass-border);
-}
+
+/* 1. Window Chrome: Floating macOS Tahoe Sidebar & Scroll-Under Topbar */
 :root[data-background='glass'] .tv-sidebar {
- box-shadow: inset -1px 0 0 var(--tv-glass-border), 8px 0 28px rgba(15, 32, 68, 0.04);
+ background-color: var(--tv-lg-sidebar-glass);
+ background-image: var(--tv-lg-rim, none);
+ background-size: 100% 100%;
+ background-repeat: no-repeat;
+ background-origin: border-box;
+ background-clip: border-box;
+ -webkit-backdrop-filter: blur(var(--tv-lg-blur)) var(--tv-lg-filter, var(--tv-lg-finish));
+ backdrop-filter: blur(var(--tv-lg-blur)) var(--tv-lg-filter, var(--tv-lg-finish));
+ border: 1px solid var(--tv-glass-border);
+ box-shadow: var(--tv-shadow), var(--tv-lg-fallback-rim);
+}
+:root[data-background='glass'] .tv-sidebar[data-lg-rim='bezel'] {
+ border-color: transparent;
+ box-shadow: var(--tv-shadow);
 }
 :root[data-background='glass'] .tv-topbar {
- border-bottom-color: var(--tv-glass-border);
- box-shadow: 0 4px 20px rgba(15, 32, 68, 0.035), inset 0 -1px 0 var(--tv-glass-border);
+ --tv-lg-refract: none;
+ background-color: var(--tv-lg-topbar-glass);
+ background-image: var(--tv-lg-rim, none);
+ background-size: 100% 100%;
+ background-repeat: no-repeat;
+ background-origin: border-box;
+ background-clip: border-box;
+ -webkit-backdrop-filter: blur(10px);
+ backdrop-filter: blur(10px);
+ border-color: var(--tv-glass-border);
+ box-shadow: 0 6px 24px -6px rgb(15 30 62 / 0.06), var(--tv-lg-fallback-rim);
+ transition: background-color 0.22s ease, box-shadow 0.22s ease;
 }
-:root[data-background='glass'] .tv-nav-link {
- border-radius: var(--tv-radius-control);
- transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+:root.dark[data-background='glass'] .tv-topbar {
+ box-shadow: 0 8px 28px -6px rgb(0 0 0 / 0.36), var(--tv-lg-fallback-rim);
 }
-:root[data-background='glass'] .tv-nav-link:hover {
- background: var(--tv-glass-control-bg);
+:root[data-background='glass'] .tv-topbar[data-lg-rim='bezel'] {
+ border-color: transparent;
+ box-shadow: 0 6px 24px -6px rgb(15 30 62 / 0.06);
 }
-:root[data-background='glass'] .tv-nav-link.is-active {
- background: var(--tv-glass-block-bg);
- -webkit-backdrop-filter: var(--tv-glass-block-blur);
- backdrop-filter: var(--tv-glass-block-blur);
- box-shadow: inset 3.5px 0 0 hsl(var(--primary)), var(--tv-glass-block-shadow);
+:root.dark[data-background='glass'] .tv-topbar[data-lg-rim='bezel'] {
+ box-shadow: 0 8px 28px -6px rgb(0 0 0 / 0.38);
+}
+:root[data-background='glass'] .tv-workspace[data-lg-scrolled] > .tv-topbar {
+ background-color: var(--tv-lg-topbar-scrolled);
+ box-shadow: 0 12px 32px -8px rgb(15 30 62 / 0.11);
+}
+:root.dark[data-background='glass'] .tv-workspace[data-lg-scrolled] > .tv-topbar {
+ box-shadow: 0 14px 36px -8px rgb(0 0 0 / 0.52);
 }
 
-/* 2. Level 2 `card`: All Main Workspace Panels, Cards & Containers */
+/* Cards move over a static gradient. Their translucent fills and inset highlights
+   can scroll together in one layer; dialogs and chrome still sample their backdrop. */
+:root[data-background='glass'] .tv-main-scroll {
+ --tv-lg-content-backdrop: none;
+}
+
+/* Desktop floating sidebar & scroll-under topbar (macOS Tahoe geometry; docked at top:0 so scrolled content never peeks above the bar) */
+:root[data-background='glass'] :is(
+ .tv-main-scroll,
+ .tv-sidebar-nav,
+ .tv-sidebar-bottom,
+ .tv-dialog,
+ .op-table-scroll,
+ .op-floating-queue-body,
+ .tv-popover-menu,
+ .tv-file-popover
+) {
+ scrollbar-width: thin;
+ scrollbar-color: color-mix(in srgb, currentColor 24%, transparent) transparent;
+}
+@media (min-width: 761px) {
+ :root[data-background='glass'] .tv-sidebar {
+  margin: 10px 0 10px 10px;
+  height: calc(100% - 20px);
+  border-radius: 22px;
+ }
+ :root[data-background='glass'] .tv-workspace:not(:has(> .tv-update-banner)) > .tv-topbar {
+  position: absolute;
+  top: 10px;
+  left: 18px;
+  right: 18px;
+  height: 58px;
+  padding-inline: 22px;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 18px;
+ }
+ /* Softly veil the 10px top margin above the floating topbar while scrolled, without making `.tv-main-scroll` a backdrop root */
+ :root[data-background='glass'] .tv-workspace[data-lg-scrolled]:not(:has(> .tv-update-banner))::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 22px;
+  z-index: 19;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--tv-canvas) 25%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent);
+  mask-image: linear-gradient(to bottom, #000 45%, transparent);
+ }
+ :root[data-background='glass'] .tv-workspace:not(:has(> .tv-update-banner)) > .tv-main-scroll {
+  padding-top: 90px;
+  scroll-padding-top: 84px;
+ }
+ :root[data-background='glass'] .tv-workspace:not(:has(> .tv-update-banner)) .tv-files-bulk {
+  top: 76px;
+ }
+}
+@media (min-width: 761px) and (max-width: 1200px) {
+ :root[data-background='glass'] .tv-workspace:not(:has(> .tv-update-banner)) > .tv-topbar {
+  left: 12px;
+  right: 12px;
+  padding-inline: 18px;
+ }
+ :root[data-background='glass'] .tv-workspace:not(:has(> .tv-update-banner)) > .tv-main-scroll {
+  padding-top: 82px;
+ }
+}
+@media (max-width: 760px) {
+ :root[data-background='glass'] .tv-sidebar {
+  top: 8px;
+  bottom: 8px;
+  left: 8px;
+  height: calc(100dvh - 16px);
+  border-radius: 22px;
+  transform: translateX(calc(-100% - 16px));
+ }
+ :root[data-background='glass'] .tv-sidebar.is-open {
+  visibility: visible;
+  transform: translateX(0);
+ }
+ :root[data-background='glass'] .tv-sidebar-overlay {
+  background: var(--tv-overlay);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+ }
+ :root[data-background='glass'] .tv-workspace:not(:has(> .tv-update-banner)) > .tv-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+ }
+ :root[data-background='glass'] .tv-workspace:not(:has(> .tv-update-banner)) > .tv-main-scroll {
+  padding-top: calc(74px + env(safe-area-inset-top));
+  scroll-padding-top: calc(68px + env(safe-area-inset-top));
+ }
+ :root[data-background='glass'] .tv-workspace:not(:has(> .tv-update-banner)) .tv-files-bulk {
+  top: calc(64px + env(safe-area-inset-top));
+ }
+}
+
+:root[data-background='glass'] .tv-update-banner {
+ background-color: var(--tv-lg-selection);
+ -webkit-backdrop-filter: blur(16px) var(--tv-lg-finish);
+ backdrop-filter: blur(16px) var(--tv-lg-finish);
+ border-bottom-color: var(--tv-glass-divider);
+}
+
+/* Sidebar navigation rows: accent-tinted icons & Glisse pill selection */
+:root[data-background='glass'] .tv-nav-link {
+ position: relative;
+ border-radius: 11px;
+ color: hsl(var(--foreground) / 0.82);
+ transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+:root[data-background='glass'] .tv-nav-link svg {
+ color: hsl(var(--primary));
+ transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.18s ease;
+}
+:root[data-background='glass'] .tv-nav-link:hover {
+ color: hsl(var(--foreground));
+ background-color: var(--tv-lg-highlight);
+}
+:root[data-background='glass'] .tv-nav-link.is-active {
+ color: hsl(var(--primary));
+ background-color: var(--tv-lg-within-elevated);
+ box-shadow: var(--tv-glass-block-shadow), inset 0 0 0 0.5px hsl(var(--primary) / 0.22);
+}
+:root.dark[data-background='glass'] .tv-nav-link.is-active {
+ color: #ffffff;
+ background-color: rgb(255 255 255 / 0.13);
+ box-shadow: 0 2px 10px rgb(0 0 0 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.14);
+}
+:root[data-background='glass'] .tv-sidebar-logout {
+ border-top-color: var(--tv-glass-divider);
+ border-radius: 0 0 12px 12px;
+}
+
+/* 2. Regular Liquid Glass Surfaces: Panels, Cards, Login, File Grid, About & Accounts */
 :root[data-background='glass'] :is(
  .tv-panel,
  .tv-login-card,
@@ -401,33 +679,127 @@ dialog { margin: auto; }
  .st-account,
  [data-testid='bot-offline-notice']
 ) {
- background: var(--tv-glass-card-bg);
- -webkit-backdrop-filter: var(--tv-glass-blur);
- backdrop-filter: var(--tv-glass-blur);
+ background-color: var(--tv-lg-glass);
+ background-image: var(--tv-lg-rim, none);
+ background-size: 100% 100%;
+ background-repeat: no-repeat;
+ background-origin: border-box;
+ background-clip: border-box;
+ -webkit-backdrop-filter: var(--tv-lg-content-backdrop, blur(var(--tv-lg-blur)) var(--tv-lg-filter, var(--tv-lg-finish)));
+ backdrop-filter: var(--tv-lg-content-backdrop, blur(var(--tv-lg-blur)) var(--tv-lg-filter, var(--tv-lg-finish)));
  border-color: var(--tv-glass-border);
+ box-shadow: var(--tv-shadow), var(--tv-lg-fallback-rim);
+}
+:root[data-background='glass'] :is(
+ .tv-panel,
+ .tv-login-card,
+ .tv-folder-card--grid,
+ .tv-files-list,
+ .tv-folders-list,
+ .tv-bulk-toolbar,
+ .about-hero,
+ .about-docs,
+ .about-features,
+ .about-resource,
+ .audit-task-card,
+ .op-channel-card,
+ .st-account,
+ [data-testid='bot-offline-notice']
+)[data-lg-rim='bezel'] {
+ border-color: transparent;
  box-shadow: var(--tv-shadow);
 }
-/* Nested content shares the outer frost instead of stacking another milky layer. */
-:root[data-background='glass'] .tv-panel :is(.tv-panel, .audit-task-card, .op-channel-card) {
- background: var(--tv-glass-block-bg);
+:root[data-background='glass'] .tv-login-card {
+ --tv-lg-blur: 26px;
+ --tv-lg-rim-shine: 0.58;
+ border-radius: 26px;
+ background-color: var(--tv-lg-float-glass);
+ box-shadow: var(--tv-lg-float-shadow), var(--tv-lg-fallback-rim);
+}
+:root.dark[data-background='glass'] .tv-login-card {
+ --tv-lg-rim-shine: 0.26;
+}
+:root[data-background='glass'] .tv-login-card[data-lg-rim='bezel'] {
+ box-shadow: var(--tv-lg-float-shadow);
+}
+
+/* Grid file cards paint their specular bezel rim OVER the top thumbnail image */
+:root[data-background='glass'] .tv-file-card--grid {
+ background-image: none;
+}
+:root[data-background='glass'] .tv-file-card--grid[data-lg-rim='bezel'] {
+ border-color: transparent;
+ box-shadow: var(--tv-shadow);
+}
+:root[data-background='glass'] .tv-file-card--grid::after {
+ content: '';
+ position: absolute;
+ inset: -1px;
+ z-index: 2;
+ border-radius: inherit;
+ pointer-events: none;
+ background-image: var(--tv-lg-rim, none);
+ background-size: 100% 100%;
+ background-repeat: no-repeat;
+}
+@media (hover: hover) and (pointer: fine) {
+ :root[data-background='glass'] .tv-file-card--grid:hover::after {
+  background-image:
+   var(--tv-lg-rim, none),
+   radial-gradient(circle 190px at var(--tv-lg-x, 50%) var(--tv-lg-y, 50%), var(--tv-lg-pointer-glow), transparent 65%);
+  background-size: 100% 100%, 100% 100%;
+ }
+}
+:root[data-background='glass'] .tv-file-card--grid[data-lg-pressed]::after {
+ background-image:
+  var(--tv-lg-rim, none),
+  radial-gradient(circle 190px at var(--tv-lg-x, 50%) var(--tv-lg-y, 50%), var(--tv-lg-pointer-glow), transparent 65%);
+ background-size: 100% 100%, 100% 100%;
+}
+
+/* Glass-on-Glass (`[data-lg-within]`): Panels/cards nested inside another frosted panel
+   use crisp crystal layer fills with zero redundant nested `backdrop-filter` passes. */
+:root[data-background='glass'] :is(
+ .tv-panel .tv-panel,
+ .tv-panel .audit-task-card,
+ .tv-panel .op-channel-card,
+ [data-lg-within]:is(.tv-panel, .audit-task-card, .op-channel-card, .st-account)
+) {
+ background-color: var(--tv-lg-within-elevated);
  -webkit-backdrop-filter: none;
  backdrop-filter: none;
+ border-color: var(--tv-lg-within-border);
  box-shadow: var(--tv-glass-block-shadow);
 }
+:root[data-background='glass'] :is(
+ .tv-panel .tv-panel,
+ .tv-panel .audit-task-card,
+ .tv-panel .op-channel-card,
+ [data-lg-within]:is(.tv-panel, .audit-task-card, .op-channel-card, .st-account)
+)[data-lg-rim='bezel'] {
+ border-color: transparent;
+}
+
 :root[data-background='glass'] .op-task-table .op-task-identity {
- background: var(--tv-glass-card-bg);
- -webkit-backdrop-filter: var(--tv-glass-block-blur);
- backdrop-filter: var(--tv-glass-block-blur);
+ background-color: var(--tv-lg-sticky-cell);
+ -webkit-backdrop-filter: var(--tv-lg-content-backdrop, blur(18px) var(--tv-lg-finish));
+ backdrop-filter: var(--tv-lg-content-backdrop, blur(18px) var(--tv-lg-finish));
 }
 :root[data-background='glass'] .op-task-table tr.is-selected .op-task-identity {
- background: var(--tv-glass-selection-bg);
+ background-color: var(--tv-lg-sticky-cell);
+ background-image: var(--tv-lg-selection-strong);
 }
 :root[data-background='glass'] .about-hero {
- background: radial-gradient(ellipse at top left, hsl(var(--primary) / 0.16), transparent 70%), var(--tv-glass-card-bg);
+ background-image:
+  var(--tv-lg-rim, none),
+  radial-gradient(ellipse at top left, hsl(var(--primary) / 0.14), transparent 68%);
+ background-size: 100% 100%, 100% 100%;
 }
 :root[data-background='glass'] .about-docs {
- background: radial-gradient(ellipse at bottom right, hsl(var(--primary) / 0.12), transparent 70%), var(--tv-glass-card-bg);
- border-color: var(--tv-glass-border);
+ background-image:
+  var(--tv-lg-rim, none),
+  radial-gradient(ellipse at bottom right, hsl(var(--primary) / 0.12), transparent 68%);
+ background-size: 100% 100%, 100% 100%;
 }
 :root[data-background='glass'] :is(.tv-file-card--list, .tv-folder-card--list) {
  background: transparent;
@@ -436,22 +808,27 @@ dialog { margin: auto; }
  box-shadow: none;
  border-bottom-color: var(--tv-glass-divider);
 }
+:root[data-background='glass'] :is(.tv-file-card--list:hover, .tv-folder-card--list:hover) {
+ background-color: var(--tv-lg-highlight);
+}
 :root[data-background='glass'] :is(.tv-file-card.is-selected, .tv-folder-card.is-selected, .audit-task-card.is-selected) {
- background: var(--tv-glass-selection-bg);
- border-color: hsl(var(--primary) / .7);
- box-shadow: 0 0 0 2px hsl(var(--primary) / .24), var(--tv-shadow);
+ background-color: var(--tv-lg-glass);
+ background-image: var(--tv-lg-rim, none), var(--tv-lg-selection-strong);
+ background-size: 100% 100%, 100% 100%;
+ border-color: hsl(var(--primary) / 0.62);
+ box-shadow: 0 0 0 2px hsl(var(--primary) / 0.22), var(--tv-shadow);
 }
 :root[data-background='glass'] :is(.tv-file-card--list.is-selected, .tv-folder-card--list.is-selected) {
+ background-image: var(--tv-lg-selection-strong);
  box-shadow: inset 3px 0 0 hsl(var(--primary));
 }
 :root[data-background='glass'] .st-account.is-default {
- border-inline-start-color: hsl(var(--primary));
+ box-shadow: inset 3px 0 0 hsl(var(--primary)), var(--tv-shadow);
 }
 
-/* 3. Level 3 `block`: Inner Page Blocks, Wells, Dropzones, Headers, Sub-cards & Metric Strips */
+/* 3. Inner Wells, Dropzones, Code Blocks, Disclosures & Sub-surfaces (Glass-on-Glass) */
 :root[data-background='glass'] :is(
  .tv-sidebar-storage > div,
- .settings-nav,
  .settings-guide,
  .settings-form-layout__guide,
  .settings-save-panel,
@@ -466,53 +843,118 @@ dialog { margin: auto; }
  .op-queue-summary,
  .tv-result-list,
  .tv-location-value,
+ .st-setup-help,
  .st-setup-help code,
- .storage-account-details__secrets > div
+ .st-webdav-security,
+ .st-switch-preview,
+ .st-impact,
+ .storage-account-details__disclosure,
+ .storage-account-details__secrets > div,
+ .qb-target-details,
+ .qb-torrent-selection,
+ .qb-batch-results,
+ .op-task-failure-body,
+ .mcp-client,
+ .mcp-instructions pre,
+ .mcp-feedback,
+ .mcp-options
 ) {
- background: var(--tv-glass-block-bg);
- -webkit-backdrop-filter: var(--tv-glass-block-blur);
- backdrop-filter: var(--tv-glass-block-blur);
- border-color: var(--tv-glass-block-border);
- box-shadow: var(--tv-glass-block-shadow);
+ background-color: var(--tv-lg-within);
+ border-color: var(--tv-lg-within-border);
+ box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.38);
+}
+:root.dark[data-background='glass'] :is(
+ .tv-sidebar-storage > div,
+ .settings-guide,
+ .settings-form-layout__guide,
+ .settings-save-panel,
+ .settings-metrics,
+ .settings-telegram-account,
+ .settings-login__method,
+ .op-drop-zone,
+ .op-upload-page .op-drop-zone,
+ .qb-torrent-picker label,
+ .op-quick-filter,
+ .op-mode-option,
+ .op-queue-summary,
+ .tv-result-list,
+ .tv-location-value,
+ .st-setup-help,
+ .st-setup-help code,
+ .st-webdav-security,
+ .st-switch-preview,
+ .st-impact,
+ .storage-account-details__disclosure,
+ .storage-account-details__secrets > div,
+ .qb-target-details,
+ .qb-torrent-selection,
+ .qb-batch-results,
+ .op-task-failure-body,
+ .mcp-client,
+ .mcp-instructions pre,
+ .mcp-feedback,
+ .mcp-options
+) {
+ box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+/* Top-level `.settings-guide` sits directly on the aurora canvas, so it keeps full glass frost */
+:root[data-background='glass'] .settings-guide:not([data-lg-within]) {
+ background-color: var(--tv-lg-glass);
+ -webkit-backdrop-filter: var(--tv-lg-content-backdrop, blur(var(--tv-lg-blur)) var(--tv-lg-filter, var(--tv-lg-finish)));
+ backdrop-filter: var(--tv-lg-content-backdrop, blur(var(--tv-lg-blur)) var(--tv-lg-filter, var(--tv-lg-finish)));
+ box-shadow: var(--tv-shadow), var(--tv-lg-fallback-rim);
 }
 :root[data-background='glass'] :is(.op-drop-zone, .op-upload-page .op-drop-zone, .qb-torrent-picker label) {
- border-color: hsl(var(--primary) / 0.42);
+ border-color: hsl(var(--primary) / 0.40);
+ background-color: hsl(var(--primary) / 0.045);
 }
 :root[data-background='glass'] :is(.op-drop-zone:hover, .op-drop-zone.is-dragging, .op-upload-page .op-drop-zone:hover, .op-upload-page .op-drop-zone.is-dragging) {
- background: linear-gradient(145deg, hsl(var(--primary) / 0.14), rgba(227, 241, 255, 0.24));
+ background: linear-gradient(145deg, hsl(var(--primary) / 0.13), rgb(255 255 255 / 0.36));
  border-color: hsl(var(--primary));
 }
 :root.dark[data-background='glass'] :is(.op-drop-zone:hover, .op-drop-zone.is-dragging, .op-upload-page .op-drop-zone:hover, .op-upload-page .op-drop-zone.is-dragging) {
- background: linear-gradient(145deg, hsl(var(--primary) / 0.18), rgba(24, 36, 62, 0.52));
-}
-:root[data-background='glass'] .settings-section__header {
- background: transparent;
- border-bottom-color: var(--tv-glass-divider);
+ background: linear-gradient(145deg, hsl(var(--primary) / 0.18), rgb(24 34 58 / 0.56));
 }
 :root[data-background='glass'] :is(
+ .settings-section__header,
  .settings-provider-block,
  .settings-login__header,
- .op-table th,
- .op-floating-queue-heading,
+ .settings-form-layout,
  .tv-modal-header,
  .tv-modal-footer,
+ .op-floating-queue-heading,
  .op-floating-queue-footer,
+ .storage-account-details__header,
  .storage-account-details__footer,
+ .st-sheet-header,
  .st-sheet-footer,
+ .qb-sheet-header,
  .qb-sheet-footer,
+ .qb-connection-header,
  .qb-connection-footer,
+ .mcp-dialog > header,
+ .mcp-dialog footer,
  .tv-preview-toolbar
 ) {
- background: var(--tv-glass-inset-bg);
- -webkit-backdrop-filter: var(--tv-glass-block-blur);
- backdrop-filter: var(--tv-glass-block-blur);
+ background: transparent;
+ -webkit-backdrop-filter: none;
+ backdrop-filter: none;
  border-color: var(--tv-glass-divider);
 }
-:root[data-background='glass'] .settings-form-layout {
- background: transparent;
+:root[data-background='glass'] :is(.qb-sheet-footer, .st-sheet-footer, .op-floating-queue-footer) {
+ background-color: var(--tv-lg-within);
+}
+:root[data-background='glass'] .op-table th {
+ background-color: var(--tv-lg-within);
+ border-bottom-color: var(--tv-glass-divider);
+}
+:root[data-background='glass'] .op-subscription-table thead th {
+ background-color: var(--tv-lg-sticky-cell);
+ -webkit-backdrop-filter: var(--tv-lg-content-backdrop, blur(14px));
+ backdrop-filter: var(--tv-lg-content-backdrop, blur(14px));
 }
 :root[data-background='glass'] :is(.tv-file-visual, .tv-file-card--grid.tv-file-card--document .tv-file-visual) {
- background: var(--tv-glass-inset-bg);
+ background-color: var(--tv-lg-within);
  border-radius: calc(var(--tv-radius-panel) - 1px) calc(var(--tv-radius-panel) - 1px) 0 0;
  border-bottom: 1px solid var(--tv-glass-divider);
 }
@@ -524,8 +966,8 @@ dialog { margin: auto; }
  border-top-color: var(--tv-glass-divider);
 }
 
-/* 4. Level 4 `inset` & Controls: Inputs, Selects, Search Bars, Buttons, Icon Wells & Segmented Pills */
-/* Keep input exclusions outside :is(): they must not raise every control's specificity. */
+/* 4. macOS Tahoe Field Glass: Inputs, Search Bars, Selects, Buttons & Segmented Controls
+   Keep input exclusions outside :is() so control specificity stays minimal. */
 :root[data-background='glass'] input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
 :root[data-background='glass'] :is(
  select,
@@ -548,12 +990,23 @@ dialog { margin: auto; }
  .st-provider-picker > button,
  .op-resume-picker
 ) {
- background: var(--tv-glass-control-bg);
- -webkit-backdrop-filter: var(--tv-glass-block-blur);
- backdrop-filter: var(--tv-glass-block-blur);
- border-color: var(--tv-glass-block-border);
- box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 2px 6px rgba(15, 32, 68, 0.03);
- transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+ --tv-lg-rim-lit: along;
+ --tv-lg-rim-shine: var(--tv-lg-field-shine);
+ background-color: var(--tv-lg-within-elevated);
+ background-image: var(--tv-lg-rim, none);
+ background-size: 100% 100%;
+ background-repeat: no-repeat;
+ background-origin: border-box;
+ background-clip: border-box;
+ border-color: var(--tv-lg-within-border);
+ box-shadow:
+  inset 0 1px 0 rgb(255 255 255 / 0.56),
+  var(--tv-lg-control-drop);
+ transition:
+  background-color 0.16s ease,
+  border-color 0.16s ease,
+  box-shadow 0.16s ease,
+  transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 :root.dark[data-background='glass'] input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
 :root.dark[data-background='glass'] :is(
@@ -577,8 +1030,34 @@ dialog { margin: auto; }
  .st-provider-picker > button,
  .op-resume-picker
 ) {
- box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 2px 8px rgba(0, 0, 0, 0.22);
+ box-shadow:
+  inset 0 1px 0 rgb(255 255 255 / 0.11),
+  var(--tv-lg-control-drop);
 }
+
+/* Standalone controls sitting directly over the aurora canvas frost & refract it */
+:root[data-background='glass'] :is(
+ .tv-login-theme,
+ .tv-login-preferences > .tv-language,
+ .tv-btn-outline:not([data-lg-within]),
+ .tv-btn-secondary:not([data-lg-within]),
+ .st-search:not([data-lg-within]),
+ .qb-search:not([data-lg-within])
+) {
+ background-color: var(--tv-lg-field-glass);
+ -webkit-backdrop-filter: var(--tv-lg-content-backdrop, blur(var(--tv-lg-field-blur)) var(--tv-lg-filter, var(--tv-lg-field-finish)));
+ backdrop-filter: var(--tv-lg-content-backdrop, blur(var(--tv-lg-field-blur)) var(--tv-lg-filter, var(--tv-lg-field-finish)));
+}
+:root[data-background='glass'] [data-lg-rim='along']:not(:focus):not(:focus-within) {
+ border-color: transparent;
+ box-shadow:
+  inset 0 4px 10px var(--tv-lg-field-inner),
+  0 0 0 0.5px var(--tv-lg-field-outline),
+  1.5px 0 0 -0.5px var(--tv-lg-field-shade),
+  -1.5px 0 0 -0.5px var(--tv-lg-field-shade),
+  var(--tv-lg-control-drop);
+}
+
 :root[data-background='glass'] :is(.st-search, .qb-search, .tv-input-group) input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
 :root[data-background='glass'] :is(.tv-language, .tv-login-theme, .st-search, .qb-search, .tv-input-group) :is(select, input[type='search'], .tv-input-group__input) {
  background: transparent;
@@ -587,13 +1066,19 @@ dialog { margin: auto; }
  border: 0;
  box-shadow: none;
 }
+:root[data-background='glass'] .tv-input-group__suffix {
+ background-color: var(--tv-lg-within);
+ border-left-color: var(--tv-glass-divider);
+}
 :root[data-background='glass'] input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):focus,
 :root[data-background='glass'] :is(input:focus, select:focus, textarea:focus, .tv-input-group:focus-within, .st-search:focus-within, .qb-search:focus-within) {
  border-color: hsl(var(--ring));
+ background-color: var(--tv-lg-within-hover);
 }
 :root[data-background='glass'] :is(.tv-input-group, .st-search, .qb-search) input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):focus,
 :root[data-background='glass'] :is(.tv-input-group, .st-search, .qb-search) :is(input:focus, select:focus) {
  border-color: transparent;
+ background-color: transparent;
 }
 :root[data-background='glass'] :is(
  .tv-btn-outline:hover,
@@ -602,36 +1087,86 @@ dialog { margin: auto; }
  .tv-file-type-options > button:hover,
  .tv-files-sort > button:hover,
  .st-list-filters > button:hover,
- .st-provider-picker > button:hover
+ .st-provider-picker > button:hover,
+ .op-resume-picker:hover
 ) {
- background: var(--tv-glass-control-hover);
- border-color: hsl(var(--primary) / 0.42);
+ background-color: var(--tv-lg-within-hover);
+ border-color: hsl(var(--primary) / 0.36);
 }
 
-/* FlClash-style Segmented Bars, Choice Chips & Primary Buttons */
+/* Glisse Segmented Controls, Capsule Tabs, Toggles & Primary Tinted Glass Buttons */
 :root[data-background='glass'] :is(.tv-theme-switch, .tv-view-toggle, .qb-source-switch) {
- background: var(--tv-glass-inset-bg);
- -webkit-backdrop-filter: var(--tv-glass-block-blur);
- backdrop-filter: var(--tv-glass-block-blur);
- border: 1px solid var(--tv-glass-block-border);
- box-shadow: inset 0 1px 2px rgba(15, 32, 68, 0.05);
+ --tv-lg-rim-lit: along;
+ --tv-lg-rim-shine: var(--tv-lg-field-shine);
+ padding: 3px;
+ border-radius: 999px;
+ background-color: var(--tv-lg-segment-track);
+ background-image: var(--tv-lg-rim, none);
+ background-size: 100% 100%;
+ background-origin: border-box;
+ background-clip: border-box;
+ border: 1px solid var(--tv-lg-within-border);
+ box-shadow: inset 0 1px 2px rgb(15 28 54 / 0.06);
 }
+:root[data-background='glass'] :is(.tv-theme-switch, .tv-view-toggle):not([data-lg-within]) {
+ -webkit-backdrop-filter: var(--tv-lg-content-backdrop, blur(var(--tv-lg-field-blur)) var(--tv-lg-filter, var(--tv-lg-field-finish)));
+ backdrop-filter: var(--tv-lg-content-backdrop, blur(var(--tv-lg-field-blur)) var(--tv-lg-filter, var(--tv-lg-field-finish)));
+}
+:root[data-background='glass'] :is(.tv-theme-switch button, .tv-view-toggle button, .qb-source-switch label) {
+ border-radius: 999px;
+ transition: background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.18s ease, box-shadow 0.18s ease;
+}
+:root[data-background='glass'] :is(.tv-theme-switch button[aria-pressed='true'], .tv-view-toggle button[aria-pressed='true'], .qb-source-switch label.is-active) {
+ background-color: var(--tv-lg-segment-thumb);
+ color: hsl(var(--primary));
+ border-color: transparent;
+ box-shadow:
+  0 2px 8px rgb(15 28 54 / 0.12),
+  inset 0 1px 0 rgb(255 255 255 / 0.90),
+  inset 0 0 0 0.5px rgb(255 255 255 / 0.65);
+}
+:root.dark[data-background='glass'] :is(.tv-theme-switch button[aria-pressed='true'], .tv-view-toggle button[aria-pressed='true'], .qb-source-switch label.is-active) {
+ color: #ffffff;
+ box-shadow:
+  0 2px 10px rgb(0 0 0 / 0.38),
+  inset 0 1px 0 rgb(255 255 255 / 0.22),
+  inset 0 0 0 0.5px rgb(255 255 255 / 0.14);
+}
+
 :root[data-background='glass'] .settings-nav {
+ --tv-lg-rim-lit: along;
+ --tv-lg-rim-shine: var(--tv-lg-field-shine);
  padding: 5px;
- gap: 6px;
- border-radius: 14px;
+ gap: 5px;
+ border-radius: 16px;
+ background-color: var(--tv-lg-field-glass);
+ background-image: var(--tv-lg-rim, none), linear-gradient(var(--tv-lg-segment-track), var(--tv-lg-segment-track));
+ background-size: 100% 100%, 100% 100%;
+ background-origin: border-box;
+ background-clip: border-box;
+ -webkit-backdrop-filter: var(--tv-lg-content-backdrop, blur(var(--tv-lg-field-blur)) var(--tv-lg-filter, var(--tv-lg-field-finish)));
+ backdrop-filter: var(--tv-lg-content-backdrop, blur(var(--tv-lg-field-blur)) var(--tv-lg-filter, var(--tv-lg-field-finish)));
+ border-color: var(--tv-glass-border);
 }
 :root[data-background='glass'] .settings-nav__item {
- border-radius: 10px;
+ position: relative;
+ border-radius: 11px;
  border: 1px solid transparent;
- transition: background 0.18s ease, box-shadow 0.18s ease;
+ transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+:root[data-background='glass'] .settings-nav__item:hover:not([aria-current='page']) {
+ background-color: var(--tv-lg-highlight);
+ color: hsl(var(--foreground));
 }
 :root[data-background='glass'] .settings-nav__item[aria-current='page'] {
- background: linear-gradient(180deg, #2469df 0%, #155eef 100%);
+ background: linear-gradient(180deg, var(--tv-lg-fill) 0%, var(--tv-lg-fill-deep) 100%);
  color: #ffffff;
  border-color: transparent;
- box-shadow: 0 4px 14px rgba(21, 94, 239, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+ box-shadow:
+  0 4px 14px rgb(0 122 255 / 0.30),
+  inset 0 1px 0 rgb(255 255 255 / 0.42);
 }
+
 :root[data-background='glass'] :is(
  .settings-appearance-options button[aria-pressed='true'],
  .tv-file-type-options > button[aria-pressed='true'],
@@ -643,10 +1178,14 @@ dialog { margin: auto; }
  .op-mode-option.is-active,
  .op-subscriptions-page .op-channel-card.is-selected
 ) {
- background: var(--tv-glass-selection-bg);
+ background-color: var(--tv-lg-within-elevated);
+ background-image: var(--tv-lg-rim, none), var(--tv-lg-selection-strong);
+ background-size: 100% 100%, 100% 100%;
  color: hsl(var(--primary));
- border-color: hsl(var(--primary) / 0.55);
- box-shadow: 0 4px 14px hsl(var(--primary) / 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+ border-color: hsl(var(--primary) / 0.48);
+ box-shadow:
+  0 4px 14px hsl(var(--primary) / 0.12),
+  inset 0 1px 0 rgb(255 255 255 / 0.62);
 }
 :root.dark[data-background='glass'] :is(
  .settings-appearance-options button[aria-pressed='true'],
@@ -659,53 +1198,82 @@ dialog { margin: auto; }
  .op-mode-option.is-active,
  .op-subscriptions-page .op-channel-card.is-selected
 ) {
- box-shadow: 0 4px 14px hsl(var(--primary) / 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+ box-shadow:
+  0 4px 16px hsl(var(--primary) / 0.18),
+  inset 0 1px 0 rgb(255 255 255 / 0.16);
 }
-:root[data-background='glass'] :is(.tv-theme-switch button[aria-pressed='true'], .tv-view-toggle button[aria-pressed='true'], .qb-source-switch label.is-active) {
- background: var(--tv-glass-control-hover);
- color: hsl(var(--primary));
- box-shadow: 0 2px 8px rgba(15, 32, 68, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-:root.dark[data-background='glass'] :is(.tv-theme-switch button[aria-pressed='true'], .tv-view-toggle button[aria-pressed='true'], .qb-source-switch label.is-active) {
- box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.15);
-}
-:root[data-background='glass'] :is(.tv-btn-primary, .op-drop-choose, .tv-login-submit, .audit-subscription-link) {
- background: linear-gradient(180deg, #2469df 0%, #155eef 100%);
+
+:root[data-background='glass'] :is(
+ .tv-btn-primary,
+ .op-drop-choose,
+ .tv-login-submit,
+ .audit-subscription-link
+) {
+ position: relative;
+ background: linear-gradient(180deg, color-mix(in srgb, var(--tv-lg-fill) 90%, #fff) 0%, var(--tv-lg-fill-deep) 100%);
  color: #ffffff;
- border-color: #1d64f2;
- box-shadow: 0 4px 14px rgba(21, 94, 239, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+ border-color: color-mix(in srgb, var(--tv-lg-fill-deep) 85%, #000);
+ box-shadow:
+  0 6px 18px -4px rgb(0 113 235 / 0.36),
+  0 1px 3px rgb(0 40 100 / 0.18),
+  inset 0 1px 0.5px rgb(255 255 255 / 0.44),
+  inset 0 -1px 1px rgb(0 30 90 / 0.22);
 }
-:root[data-background='glass'] :is(.tv-btn-primary:hover, .op-drop-choose:hover, .tv-login-submit:hover:not(:disabled), .audit-subscription-link:hover) {
- background: linear-gradient(180deg, #2a70e6 0%, #2267df 100%);
+:root[data-background='glass'] :is(
+ .tv-btn-primary:hover:not(:disabled),
+ .op-drop-choose:hover:not(:disabled),
+ .tv-login-submit:hover:not(:disabled),
+ .audit-subscription-link:hover
+) {
+ background: linear-gradient(180deg, color-mix(in srgb, var(--tv-lg-fill) 82%, #fff) 0%, var(--tv-lg-fill) 100%);
  color: #ffffff;
+ box-shadow:
+  0 8px 22px -4px rgb(0 113 235 / 0.44),
+  0 2px 4px rgb(0 40 100 / 0.20),
+  inset 0 1px 0.5px rgb(255 255 255 / 0.52);
 }
+:root[data-background='glass'] .tv-btn-destructive {
+ background: color-mix(in srgb, hsl(var(--destructive)) 88%, transparent);
+ border-color: color-mix(in srgb, hsl(var(--destructive)) 92%, #000);
+ box-shadow:
+  0 6px 16px -4px hsl(var(--destructive) / 0.34),
+  inset 0 1px 0.5px rgb(255 255 255 / 0.36);
+}
+
+/* iOS 26 / Glisse Liquid Glass Switch Tracks & Specular Liquid Thumbs */
 :root[data-background='glass'] :is(.qb-extension-switch, .settings-switch-track) {
- background: rgba(18, 38, 72, 0.13);
- border-color: rgba(255, 255, 255, 0.55);
- box-shadow: inset 0 1px 3px rgba(15, 32, 68, 0.12);
+ background: rgb(60 68 88 / 0.22);
+ border-color: rgb(255 255 255 / 0.45);
+ box-shadow: inset 0 1px 3px rgb(15 28 54 / 0.14);
 }
 :root.dark[data-background='glass'] :is(.qb-extension-switch, .settings-switch-track) {
- background: rgba(255, 255, 255, 0.14);
- border-color: rgba(255, 255, 255, 0.18);
- box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+ background: rgb(255 255 255 / 0.16);
+ border-color: rgb(255 255 255 / 0.14);
+ box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.38);
 }
 :root[data-background='glass'] :is(.qb-extension-switch.is-enabled, .settings-switch-track.is-enabled) {
- background: linear-gradient(180deg, #2b7fff 0%, #155eef 100%);
- border-color: #1d64f2;
- box-shadow: 0 2px 10px rgba(21, 94, 239, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+ background: linear-gradient(180deg, color-mix(in srgb, var(--tv-lg-on) 92%, #fff) 0%, var(--tv-lg-on) 100%);
+ border-color: color-mix(in srgb, var(--tv-lg-on) 85%, #000);
+ box-shadow:
+  0 2px 10px rgb(52 199 89 / 0.32),
+  inset 0 1px 0 rgb(255 255 255 / 0.35);
 }
 :root[data-background='glass'] .settings-switch-target[aria-checked='true'] > .settings-switch-track.bg-destructive {
  background: hsl(var(--destructive));
  border-color: hsl(var(--destructive));
- box-shadow: inset 0 1px 0 hsl(var(--destructive-foreground) / .25);
+ box-shadow: 0 2px 10px hsl(var(--destructive) / 0.34), inset 0 1px 0 rgb(255 255 255 / 0.30);
 }
 :root[data-background='glass'] :is(.qb-extension-switch > span, .settings-maintenance-switch .settings-switch-track > span, .settings-switch-thumb) {
  background: #ffffff;
- box-shadow: 0 2px 5px rgba(12, 24, 48, 0.28);
- transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+ box-shadow:
+  0 4px 12px rgb(12 24 48 / 0.24),
+  inset 0 0 0 1px rgb(255 255 255 / 0.72),
+  inset 0 2px 1px rgb(255 255 255 / 0.55),
+  inset -1px -4px 8px rgb(15 28 54 / 0.08);
+ transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* FlClash-style Squircle Icon Wells & Badges */
+/* Squircle Icon Wells, Badges & Vivid Clear Over-Image Pills */
 :root[data-background='glass'] :is(
  .settings-icon,
  .st-provider-icon,
@@ -715,18 +1283,13 @@ dialog { margin: auto; }
  .tv-modal-icon:where(:not(.tv-modal-icon--danger):not(.tv-modal-icon--warning)),
  .qb-empty-icon,
  .tv-empty-state__icon,
- .tv-file-type,
- .tv-file-favorite,
- .tv-file-selection,
  .about-tags span,
  .st-account-count,
  .op-badge:where(:not(.op-badge--info):not(.op-badge--success):not(.op-badge--warning):not(.op-badge--danger))
 ) {
- background: var(--tv-glass-control-bg);
- -webkit-backdrop-filter: var(--tv-glass-block-blur);
- backdrop-filter: var(--tv-glass-block-blur);
- border-color: var(--tv-glass-block-border);
- box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+ background-color: var(--tv-lg-within-elevated);
+ border-color: var(--tv-lg-within-border);
+ box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.52);
 }
 :root.dark[data-background='glass'] :is(
  .settings-icon,
@@ -737,41 +1300,156 @@ dialog { margin: auto; }
  .tv-modal-icon:where(:not(.tv-modal-icon--danger):not(.tv-modal-icon--warning)),
  .qb-empty-icon,
  .tv-empty-state__icon,
- .tv-file-type,
- .tv-file-favorite,
- .tv-file-selection,
  .about-tags span,
  .st-account-count,
  .op-badge:where(:not(.op-badge--info):not(.op-badge--success):not(.op-badge--warning):not(.op-badge--danger))
 ) {
- box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+ box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
 }
 
-/* 5. Floating Surfaces: Dialogs, Popovers, Menus, Floating Queue & Notifications */
+/* Pills sitting directly over file thumbnails or media preview stage frost the live media underneath */
+:root[data-background='glass'] :is(.tv-file-type, .tv-file-favorite, .tv-file-selection) {
+ background-color: rgb(255 255 255 / 0.68);
+ -webkit-backdrop-filter: var(--tv-lg-content-backdrop, blur(12px) brightness(1.05) saturate(190%));
+ backdrop-filter: var(--tv-lg-content-backdrop, blur(12px) brightness(1.05) saturate(190%));
+ border-color: rgb(255 255 255 / 0.55);
+ box-shadow: 0 2px 8px rgb(12 24 48 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.75);
+}
+:root.dark[data-background='glass'] :is(.tv-file-type, .tv-file-favorite, .tv-file-selection) {
+ background-color: rgb(18 24 38 / 0.66);
+ border-color: rgb(255 255 255 / 0.18);
+ box-shadow: 0 2px 10px rgb(0 0 0 / 0.36), inset 0 1px 0 rgb(255 255 255 / 0.16);
+}
+:root[data-background='glass'] :is(.tv-preview-navigation, .tv-preview-swipe-hint, .tv-preview-audio-icon) {
+ background-color: rgb(20 28 44 / 0.56);
+ -webkit-backdrop-filter: blur(16px) brightness(1.1) saturate(180%);
+ backdrop-filter: blur(16px) brightness(1.1) saturate(180%);
+ border-color: rgb(255 255 255 / 0.20);
+ box-shadow: 0 8px 24px rgb(0 0 0 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.22);
+}
+:root[data-background='glass'] .tv-preview-navigation:hover {
+ background-color: rgb(36 50 76 / 0.72);
+}
+:root[data-background='glass'] .settings-theme-swatch--glass {
+ background:
+  radial-gradient(circle at 30% 28%, rgb(255 255 255 / 0.92), transparent 45%),
+  linear-gradient(135deg, #62a8ff 0%, #c6b6ff 48%, #6ce8dc 100%);
+ border-color: rgb(255 255 255 / 0.85);
+ box-shadow: inset 0 1px 1px #ffffff, 0 1px 4px rgb(0 113 235 / 0.25);
+}
+:root.dark[data-background='glass'] .settings-theme-swatch--glass {
+ background:
+  radial-gradient(circle at 30% 28%, rgb(255 255 255 / 0.45), transparent 45%),
+  linear-gradient(135deg, #2563eb 0%, #6d28d9 50%, #0d9488 100%);
+ border-color: rgb(255 255 255 / 0.32);
+}
+
+/* 5. Top-Layer Floating Portals: Dialogs, Sheets, Context Menus, Floating Queue & Notifications */
+:root[data-background='glass'] .tv-dialog-backdrop {
+ background: var(--tv-overlay);
+ -webkit-backdrop-filter: blur(5px);
+ backdrop-filter: blur(5px);
+}
 :root[data-background='glass'] :is(
  .tv-dialog,
+ .mcp-dialog,
  .tv-popover-menu,
  .tv-file-popover,
  .op-floating-queue,
  .settings-surface.bg-background
 ) {
- background: var(--tv-glass-float-bg);
- -webkit-backdrop-filter: var(--tv-glass-float-blur);
- backdrop-filter: var(--tv-glass-float-blur);
+ background-color: var(--tv-lg-float-glass);
+ background-image: var(--tv-lg-rim, none);
+ background-size: 100% 100%;
+ background-repeat: no-repeat;
+ background-origin: border-box;
+ background-clip: border-box;
+ -webkit-backdrop-filter: blur(var(--tv-lg-float-blur)) var(--tv-lg-filter, var(--tv-lg-finish));
+ backdrop-filter: blur(var(--tv-lg-float-blur)) var(--tv-lg-filter, var(--tv-lg-finish));
  border-color: var(--tv-glass-border);
- box-shadow: 0 24px 64px -8px rgba(12, 28, 58, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+ box-shadow: var(--tv-lg-float-shadow), var(--tv-lg-fallback-rim);
 }
-:root.dark[data-background='glass'] :is(
+:root[data-background='glass'] :is(
  .tv-dialog,
+ .mcp-dialog,
  .tv-popover-menu,
  .tv-file-popover,
- .op-floating-queue,
- .settings-surface.bg-background
-) {
- box-shadow: 0 24px 64px -8px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+ .op-floating-queue
+)[data-lg-rim='bezel'] {
+ border-color: transparent;
+ box-shadow: var(--tv-lg-float-shadow);
+}
+:root[data-background='glass'] :is(.tv-dialog, .mcp-dialog, .op-floating-queue) {
+ border-radius: 24px;
+}
+:root[data-background='glass'] :is(.tv-popover-menu, .tv-file-popover) {
+ padding: 6px;
+ border-radius: 18px;
+}
+:root[data-background='glass'] :is(.tv-menu-item, .tv-file-popover > button) {
+ border-radius: 12px;
+ transition: background-color 0.12s ease, color 0.12s ease;
+}
+:root[data-background='glass'] :is(.tv-menu-item:hover, .tv-menu-item:focus-visible, .tv-file-popover > button:hover, .tv-file-popover > button:focus-visible) {
+ background-color: var(--tv-lg-highlight);
+ color: hsl(var(--foreground));
+}
+:root[data-background='glass'] :is(.tv-menu-item--danger, .tv-file-popover > .tv-file-menu-danger) {
+ color: var(--tv-danger);
+ border-top-color: var(--tv-glass-divider);
+}
+:root[data-background='glass'] :is(.tv-menu-item--danger:hover, .tv-menu-item--danger:focus-visible, .tv-file-popover > .tv-file-menu-danger:hover) {
+ background-color: var(--tv-danger-bg);
+ color: var(--tv-danger);
 }
 
-/* 6. Hairline Dividers & Tactile Interactive Lift */
+/* Liquid Glass Toast Notifications */
+:root[data-background='glass'] .tv-notification {
+ --tv-lg-rim-shine: 0.48;
+ border-radius: 16px;
+ background-color: var(--tv-lg-float-glass);
+ background-image: var(--tv-lg-rim, none);
+ background-size: 100% 100%;
+ background-origin: border-box;
+ background-clip: border-box;
+ -webkit-backdrop-filter: blur(24px) var(--tv-lg-filter, var(--tv-lg-finish));
+ backdrop-filter: blur(24px) var(--tv-lg-filter, var(--tv-lg-finish));
+ border-color: var(--tv-glass-border);
+ box-shadow: var(--tv-lg-float-shadow), var(--tv-lg-fallback-rim);
+}
+:root.dark[data-background='glass'] .tv-notification {
+ --tv-lg-rim-shine: 0.24;
+}
+:root[data-background='glass'] .tv-notification[data-lg-rim='bezel'] {
+ border-color: transparent;
+ box-shadow: var(--tv-lg-float-shadow);
+}
+:root[data-background='glass'] .tv-notification--info {
+ background-color: color-mix(in srgb, var(--tv-lg-float-glass) 84%, #cce5ff);
+ color: #0b4f9c;
+}
+:root[data-background='glass'] .tv-notification--success {
+ background-color: color-mix(in srgb, var(--tv-lg-float-glass) 84%, #ccf5dc);
+ color: #136538;
+}
+:root[data-background='glass'] .tv-notification--error {
+ background-color: color-mix(in srgb, var(--tv-lg-float-glass) 84%, #ffd6d4);
+ color: #a91e25;
+}
+:root.dark[data-background='glass'] .tv-notification--info {
+ background-color: color-mix(in srgb, var(--tv-lg-float-glass) 82%, #1d4ed8);
+ color: #c7e2ff;
+}
+:root.dark[data-background='glass'] .tv-notification--success {
+ background-color: color-mix(in srgb, var(--tv-lg-float-glass) 82%, #15803d);
+ color: #bbf7d0;
+}
+:root.dark[data-background='glass'] .tv-notification--error {
+ background-color: color-mix(in srgb, var(--tv-lg-float-glass) 82%, #b91c1c);
+ color: #fecaca;
+}
+
+/* 6. Hairline Dividers, Pointer Specular Illumination & Tactile Physics */
 :root[data-background='glass'] :is(
  .settings-row,
  .op-table td,
@@ -784,48 +1462,146 @@ dialog { margin: auto; }
  .settings-metric,
  .st-account-actions,
  .tv-files-filter-options,
- .tv-files-pagination
+ .tv-files-pagination,
+ .op-pagination,
+ .audit-task-pagination,
+ .mcp-audit th,
+ .mcp-audit td,
+ .mcp-instructions,
+ .qb-list-toolbar,
+ .qb-task-actions
 ) {
  border-color: var(--tv-glass-divider);
 }
+
+/* Interactive radial pointer glow (Glisse `.lg-glass[data-interactive]::after`) */
+:root[data-background='glass'] :is(
+ .tv-btn,
+ .op-drop-choose,
+ .tv-login-submit,
+ .tv-nav-link,
+ .settings-nav__item,
+ .tv-folder-card--grid,
+ .about-resource,
+ .op-quick-filter,
+ .op-channel-card,
+ .st-provider-picker > button
+) {
+ position: relative;
+}
+:root[data-background='glass'] :is(
+ .tv-btn,
+ .op-drop-choose,
+ .tv-login-submit,
+ .tv-nav-link,
+ .settings-nav__item,
+ .tv-folder-card--grid,
+ .about-resource,
+ .op-quick-filter,
+ .op-channel-card,
+ .st-provider-picker > button
+)::after {
+ content: '';
+ position: absolute;
+ inset: 0;
+ border-radius: inherit;
+ pointer-events: none;
+ background: radial-gradient(
+  circle 160px at var(--tv-lg-x, 50%) var(--tv-lg-y, 50%),
+  var(--tv-lg-pointer-glow),
+  var(--tv-lg-pointer-glow-mid) 52%,
+  transparent 72%
+ );
+ opacity: 0;
+ transition: opacity 0.22s ease;
+}
 @media (hover: hover) and (pointer: fine) {
+ :root[data-background='glass'] :is(
+  .tv-btn:not(.tv-btn-link),
+  .op-drop-choose,
+  .tv-login-submit,
+  .tv-nav-link,
+  .settings-nav__item,
+  .tv-folder-card--grid,
+  .about-resource,
+  .op-quick-filter,
+  .op-channel-card,
+  .st-provider-picker > button
+ ):hover:not(:disabled)::after {
+  opacity: 0.72;
+ }
  :root[data-background='glass'] :is(.tv-file-card--grid, .tv-folder-card--grid, .about-resource, .op-channel-card, .op-quick-filter):where(:not(.is-selected)):hover {
-  border-color: hsl(var(--primary) / .45);
+  background-color: var(--tv-lg-glass-hover);
+  box-shadow: var(--tv-shadow), 0 0 0 1px hsl(var(--primary) / 0.34);
  }
 }
+:root[data-background='glass'] [data-lg-pressed]:not(:disabled)::after {
+ opacity: 1;
+ transition-duration: 0s;
+}
+
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
  :root[data-background='glass'] :is(.tv-file-card--grid, .tv-folder-card--grid, .about-resource, .op-channel-card, .op-quick-filter):hover {
   transform: translateY(-2px);
  }
 }
 @media (prefers-reduced-motion: no-preference) {
- :root[data-background='glass'] :is(.tv-btn, .settings-appearance-options button, .settings-nav__item, .tv-file-type-options > button, .tv-files-sort > button):active:not(:disabled) {
-  transform: scale(.98);
+ :root[data-background='glass'] :is(
+  .tv-btn:not(.tv-btn-link),
+  .op-drop-choose,
+  .tv-login-submit,
+  .settings-appearance-options button,
+  .settings-nav__item,
+  .tv-theme-switch button,
+  .tv-view-toggle button,
+  .tv-file-type-options > button,
+  .tv-files-sort > button
+ ):active:not(:disabled) {
+  transform: scale(0.975);
+  transition-duration: 0.06s;
  }
 }
 
-@media (prefers-reduced-transparency: reduce) {
+/* 7. Accessibility: Reduced Transparency & Increased Contrast (Glisse Standard) */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
  :root[data-background='glass'], :root.dark[data-background='glass'] {
   --tv-surface: hsl(var(--card));
   --tv-chrome: hsl(var(--card));
-  --tv-glass-card-bg: hsl(var(--card));
-  --tv-glass-chrome-bg: hsl(var(--card));
-  --tv-glass-block-bg: hsl(var(--secondary));
-  --tv-glass-inset-bg: hsl(var(--muted));
-  --tv-glass-control-bg: hsl(var(--card));
-  --tv-glass-control-hover: hsl(var(--secondary));
-  --tv-glass-float-bg: hsl(var(--popover));
-  --tv-glass-selection-bg: hsl(var(--accent));
-  --tv-glass-blur: none;
-  --tv-glass-block-blur: none;
-  --tv-glass-float-blur: none;
+  --tv-lg-glass: hsl(var(--card));
+  --tv-lg-glass-hover: hsl(var(--secondary));
+  --tv-lg-sidebar-glass: hsl(var(--card));
+  --tv-lg-topbar-glass: hsl(var(--card));
+  --tv-lg-topbar-scrolled: hsl(var(--card));
+  --tv-lg-float-glass: hsl(var(--popover));
+  --tv-lg-sticky-cell: hsl(var(--card));
+  --tv-lg-field-glass: hsl(var(--card));
+  --tv-lg-within: hsl(var(--muted));
+  --tv-lg-within-elevated: hsl(var(--card));
+  --tv-lg-within-hover: hsl(var(--secondary));
+  --tv-lg-segment-track: hsl(var(--muted));
+  --tv-lg-segment-thumb: hsl(var(--card));
+  --tv-lg-selection-strong: linear-gradient(hsl(var(--accent)), hsl(var(--accent)));
+  --tv-glass-border: hsl(var(--border));
+  --tv-lg-within-border: hsl(var(--border));
  }
  :root[data-background='glass'] :is(body, .tv-textured-canvas, .tv-textured-chrome)::before,
- :root[data-background='glass'] :is(body, .tv-textured-canvas, .tv-textured-chrome)::after {
+ :root[data-background='glass'] :is(body, .tv-textured-canvas, .tv-textured-chrome)::after,
+ :root[data-background='glass'] [data-lg-surface]::after {
   display: none;
+ }
+ :root[data-background='glass'] *,
+ :root[data-background='glass'] *::before,
+ :root[data-background='glass'] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
  }
  :root[data-background='glass'] :is(.about-hero, .about-docs, .op-drop-zone:hover, .op-drop-zone.is-dragging, .op-upload-page .op-drop-zone:hover, .op-upload-page .op-drop-zone.is-dragging),
  :root.dark[data-background='glass'] :is(.op-drop-zone:hover, .op-drop-zone.is-dragging, .op-upload-page .op-drop-zone:hover, .op-upload-page .op-drop-zone.is-dragging) {
   background: hsl(var(--card));
+ }
+}
+@media (prefers-contrast: more) {
+ :root[data-background='glass'] [data-lg-surface] {
+  border-color: color-mix(in srgb, currentColor 45%, transparent) !important;
  }
 }

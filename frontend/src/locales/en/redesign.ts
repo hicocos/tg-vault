@@ -19,6 +19,15 @@ export const redesign = {
     }
   },
   "subscriptionCenter": {
+    "sync": {
+      "title": "Sync status",
+      "issue": "Recent sync issue",
+      "lastScan": "Last scan",
+      "lastSuccess": "Last successful sync",
+      "nextScan": "Next scan",
+      "notScheduled": "Not scheduled",
+      "cursor": "Message progress #{{messageId}}"
+    },
     "table": {
       "subscription": "Subscription",
       "filter": "Ad filter",

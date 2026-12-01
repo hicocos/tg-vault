@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { FileText, CheckCircle2, AlertCircle, RotateCcw, Trash2, X } from "./icons";
+import { FileText, CheckCircle2, AlertCircle, RotateCcw, Trash2, X, FolderOpen } from "./icons";
 import { Button } from "./Button";
 import { cn } from "../../lib/utils";
 import { getUploadQueueOutcome } from "./uploadQueueOutcome";
@@ -17,6 +17,7 @@ export interface QueueItem {
     error?: string;
     resumeSessionId?: string;
     targetLabel?: string;
+    archive?: { storage: string; folder: string | null };
     loadedBytes?: number;
     totalBytes?: number;
     bytesPerSecond?: number;
@@ -36,6 +37,7 @@ interface UploadQueueModalProps {
     onTogglePause?: () => void;
     onResumeSession?: (session: ChunkUploadSession, file: File) => void;
     onCancelSession?: (session: ChunkUploadSession) => void;
+    onOpenArchive: (archive: NonNullable<QueueItem['archive']>) => void;
 }
 
 function formatDuration(seconds: number | null | undefined, t: (key: string, options?: Record<string, unknown>) => string): string | null {
@@ -58,6 +60,7 @@ export const UploadQueueModal = ({
     onTogglePause,
     onResumeSession,
     onCancelSession,
+    onOpenArchive,
 }: UploadQueueModalProps) => {
     const { t } = useTranslation();
     const outcome = getUploadQueueOutcome(items);
@@ -94,7 +97,7 @@ export const UploadQueueModal = ({
                         <h4 className="op-queue-group-title"><RotateCcw className="h-3.5 w-3.5" />{t('files.ui.uploadQueue.recoverable')}<span className="op-badge op-badge--warning">{recoveredSessions.length}</span></h4>
                         {recoveredSessions.map(session => {
                             const isResuming = resumingSessionIds.includes(session.uploadId);
-                            const target = `${session.targetAccountName || session.targetProvider || t('files.ui.uploadQueue.unknownStorage')} / ${session.folder || t('files.root')}`;
+                            const target = `${session.targetAccountName || session.targetProvider || t('files.ui.uploadQueue.unknownStorage')} / ${session.folder || t('appCopy.autoArchiveFolder')}`;
                             return <article key={session.uploadId} className="op-queue-row op-queue-row--recovery">
                                 <div className="op-queue-file-heading"><span className="op-file-symbol op-tone-warning">{isResuming ? <IndeterminateSpinner label={t('files.ui.uploadQueue.resuming')} size="sm" /> : <RotateCcw className="h-4 w-4" />}</span><div className="op-queue-file-copy"><h4 title={session.filename}>{session.filename}</h4><p className="op-item-target" title={target}>{t('files.ui.uploadQueue.target', { target })}</p></div></div>
                                 <p className="op-queue-file-detail">{t('files.ui.uploadQueue.received', { received: formatBytes(session.receivedBytes), total: formatBytes(session.totalSize) })}{session.status === 'failed' ? t('files.ui.uploadQueue.previousFailed') : session.status === 'completing' ? t('files.ui.uploadQueue.serverProcessingSuffix') : t('files.ui.uploadQueue.chooseOriginal')}</p>
@@ -127,6 +130,7 @@ export const UploadQueueModal = ({
                             {(item.loadedBytes !== undefined || item.bytesPerSecond) && <div className="op-queue-telemetry"><span>{formatBytes(item.loadedBytes || 0)} / {formatBytes(item.totalBytes || item.file.size)}</span><span>{item.bytesPerSecond ? `${formatBytes(item.bytesPerSecond)}/s` : t('files.ui.uploadQueue.estimatingSpeed')}{formatDuration(item.etaSeconds, t) ? t('files.ui.uploadQueue.remaining', { duration: formatDuration(item.etaSeconds, t) }) : ''}</span></div>}
                         </>}
                         <div className="op-queue-row-bottom"><span className="op-cell-meta">{formatBytes(item.file.size)}</span><div className="op-actions">
+                            {item.archive && <Button variant="outline" size="sm" onClick={() => item.archive && onOpenArchive(item.archive)}><FolderOpen aria-hidden="true" />{t('appCopy.openArchiveFolder')}</Button>}
                             {['pending', 'uploading', 'processing'].includes(item.status) && <Button variant="outline" size="sm" onClick={() => onCancel(item.id)}>{t('common.actions.cancel')}</Button>}
                             {['error', 'cancelled'].includes(item.status) && !item.resumeSessionId && <Button variant="outline" size="sm" className="op-action" onClick={() => onRetry(item.id)}><RotateCcw className="h-3.5 w-3.5" />{t('common.actions.retry')}</Button>}
                         </div></div>

@@ -43,7 +43,7 @@
     "exitSelection": "Exit selection",
     "viewAll": "View all",
     "recent": "Recent files",
-    "dropTitle": "Choose files or drag them here",
+    "dropTitle": "Drop files here",
     "dropActive": "Drop files to upload",
     "dropSubtitle": "All file types supported. Files over 40 MiB are uploaded in chunks.",
     "release": "Drop to upload",
@@ -162,6 +162,7 @@
     "confirm": "Delete"
   },
   "upload": {
+    "touchTitle": "Upload files",
     "anyFile": "All file types supported",
     "chunkHint": "Files over 40 MiB are uploaded in chunks",
     "speed": "Speed: {{value}}",
@@ -358,6 +359,7 @@
     "target": {
       "path": "{{storage}} / {{folder}}",
       "unknownStorage": "Unknown storage",
+      "unavailable": "The archive storage account is unavailable. The folder was not opened.",
       "root": "Root",
       "label": "Destination: {{target}}"
     },
@@ -369,13 +371,20 @@
     },
     "filters": {
       "sourceAria": "Filter by task source",
-      "statusAria": "Filter by task status"
+      "statusAria": "Filter by task status",
+      "advanced": "More filters"
+    },
+    "pagination": {
+      "label": "Task pages",
+      "range": "{{start}} to {{end}} of {{total}}",
+      "previous": "Previous page",
+      "next": "Next page"
     },
     "selection": {
       "enter": "Select tasks",
       "exit": "Exit selection",
       "count": "{{count}} selected",
-      "selectAll": "Select removable tasks",
+      "selectAll": "Select removable tasks on this page",
       "clear": "Clear selection",
       "delete": "Remove selected",
       "selectAria": "Select task",
@@ -389,7 +398,7 @@
       "followDefault": "Use default storage",
       "clearTarget": "Clear destination",
       "cancel": "Cancel",
-      "cleanTerminal": "Clear finished records",
+      "cleanTerminal": "Clear finished records on this page",
       "refreshAria": "Refresh tasks",
       "refresh": "Refresh",
       "closeNotice": "Close notice",

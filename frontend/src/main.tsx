@@ -1,14 +1,31 @@
-import { StrictMode } from 'react'
-import { MotionConfig } from 'framer-motion'
-import { createRoot } from 'react-dom/client'
 import './index.css'
-import './i18n';
-import App from './App.tsx'
+import { lazy, StrictMode, Suspense } from 'react'
+import { createRoot } from 'react-dom/client'
+import { useTranslation } from 'react-i18next'
+import { LoginPage } from './components/pages/LoginPage'
+import { IndeterminateSpinner } from './components/ui/IndeterminateSpinner'
+import { useAuthSession } from './hooks/useAuthSession'
+import { createBrowserFileQueryCache } from './services/fileQueryCache'
+import './i18n'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <MotionConfig reducedMotion="user">
-      <App />
-    </MotionConfig>
-  </StrictMode>,
-)
+const Workspace = lazy(() => import('./App'))
+const clearFileCache = () => createBrowserFileQueryCache().invalidate()
+
+function Session() {
+  const { t } = useTranslation()
+  const session = useAuthSession(clearFileCache)
+  const loading = <div className="min-h-screen flex items-center justify-center bg-background">
+    <IndeterminateSpinner label={t('auth.signingIn')} size="lg" />
+  </div>
+
+  if (session.authChecking) return loading
+  if (!session.isAuthenticated) {
+    return <LoginPage onLogin={session.login} onSetup={session.setup} setupRequired={session.setupRequired}
+      telegramPinRequired={session.telegramPinRequired} />
+  }
+  return <Suspense fallback={loading}>
+    <Workspace signOut={session.signOut} markUnauthenticated={session.markUnauthenticated} />
+  </Suspense>
+}
+
+createRoot(document.getElementById('root')!).render(<StrictMode><Session /></StrictMode>)

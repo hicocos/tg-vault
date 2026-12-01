@@ -20,6 +20,8 @@ export class TasksClient {
         if (filters.source) params.set('source', filters.source);
         if (filters.status) params.set('status', filters.status);
         if (filters.accountId) params.set('accountId', filters.accountId);
+        if (filters.offset) params.set('offset', String(filters.offset));
+        if (filters.quickFilter && filters.quickFilter !== 'all') params.set('quickFilter', filters.quickFilter);
         const response = await apiRequest(`/api/tasks?${params.toString()}`, {
             credentials: 'include',
             headers: getApiHeaders(),
