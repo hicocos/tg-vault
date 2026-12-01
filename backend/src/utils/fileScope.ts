@@ -28,8 +28,8 @@ export function nextParam(scope: StorageScope, offset: number): string {
     return `$${scope.params.length + offset}`;
 }
 
-export async function getScopedFileById(id: string): Promise<any | null> {
-    const scope = await getCurrentStorageScope();
+export async function getScopedFileById(id: string, storageScope?: StorageScope): Promise<any | null> {
+    const scope = storageScope ?? await getCurrentStorageScope();
     const result = await query(
         `SELECT * FROM files WHERE ${scope.clause} AND id = ${nextParam(scope, 1)}`,
         [...scope.params, id]

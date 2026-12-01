@@ -24,6 +24,25 @@ import { sendMediaError, streamMediaResponse } from '../services/mediaStreamResp
 
 const router = Router();
 
+router.use((req, res, next) => {
+    const storage = req.query.storage;
+    if (storage !== undefined && (
+        !['GET', 'HEAD'].includes(req.method)
+        || typeof storage !== 'string'
+        || (storage !== 'local' && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(storage))
+    )) {
+        return res.status(400).json({ error: 'invalid file storage scope' });
+    }
+    res.locals.readStorage = storage;
+    next();
+});
+
+function getReadFileById(id: string, storage?: string) {
+    const scope = storage === 'local' ? { clause: "source = 'local'", params: [] }
+        : storage ? { clause: 'storage_account_id = $1', params: [storage] } : undefined;
+    return getScopedFileById(id, scope);
+}
+
 const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || './data/uploads');
 const THUMBNAIL_DIR = path.resolve(process.env.THUMBNAIL_DIR || './data/thumbnails');
 const PREVIEW_DIR = path.resolve(process.env.PREVIEW_DIR || './data/previews');
@@ -133,19 +152,21 @@ function parseRangeHeader(range: string | undefined, size: number): { start: num
     return { start, end: Math.min(end, size - 1) };
 }
 
-function mapFileForList(file: any) {
+function mapFileForList(file: any, storage?: string) {
     return {
         ...file,
         size: formatFileSize(file.size),
         date: formatRelativeTime(file.created_at),
+        browseStorage: storage,
         thumbnailUrl: file.thumbnail_path
-            ? getSignedUrl(file.id, 'thumbnail')
+            ? getSignedUrl(file.id, 'thumbnail', undefined, storage)
             : undefined,
-        previewUrl: getSignedUrl(file.id, 'preview'),
+        previewUrl: getSignedUrl(file.id, 'preview', undefined, storage),
     };
 }
 
-async function getFileQueryScope(): Promise<FileQueryScope> {
+async function getFileQueryScope(storage?: string): Promise<FileQueryScope> {
+    if (storage) return storage === 'local' ? { kind: 'local' } : { kind: 'account', accountId: storage };
     const { storageManager } = await import('../services/storage.js');
     const provider = storageManager.getProvider();
     return provider.name === 'local'
@@ -153,17 +174,17 @@ async function getFileQueryScope(): Promise<FileQueryScope> {
         : { kind: 'account', accountId: storageManager.getActiveAccountId() || '' };
 }
 
-async function queryFilesPage(rawOptions: Record<string, unknown>) {
+async function queryFilesPage(rawOptions: Record<string, unknown>, storage?: string) {
     const options = normalizeFileQuery(rawOptions);
     if (options.cursor && !decodeCursorForOptions(options.cursor, options.sort, options.direction)) {
         throw new Error('invalid cursor');
     }
-    const scope = await getFileQueryScope();
+    const scope = await getFileQueryScope(storage);
     const built = buildFilePageQuery(scope, options);
     const result = await query(built.text, built.params);
     const rows = result.rows.slice(0, options.limit);
     return {
-        files: rows.map(mapFileForList),
+        files: rows.map(row => mapFileForList(row, storage)),
         nextCursor: result.rows.length > options.limit && rows.length > 0
             ? cursorForFile(rows[rows.length - 1], options.sort, options.direction)
             : null,
@@ -188,7 +209,7 @@ function shouldReturnPagedEnvelope(req: Request): boolean {
 // 获取文件列表（所有过滤/排序在服务端全局执行）
 router.get('/', async (req: Request, res: Response) => {
     try {
-        const page = await queryFilesPage(req.query as Record<string, unknown>);
+        const page = await queryFilesPage(req.query as Record<string, unknown>, res.locals.readStorage);
         if (shouldReturnPagedEnvelope(req)) {
             return res.json(page);
         }
@@ -205,7 +226,7 @@ router.get('/', async (req: Request, res: Response) => {
 router.get('/folders/aggregation', async (req: Request, res: Response) => {
     try {
         const options = normalizeFileQuery(req.query as Record<string, unknown>);
-        const scope = await getFileQueryScope();
+        const scope = await getFileQueryScope(res.locals.readStorage);
         const built = buildFolderAggregationQuery(scope, options);
         const result = await query(built.text, built.params);
         res.json({
@@ -224,7 +245,7 @@ router.get('/folders/aggregation', async (req: Request, res: Response) => {
                     preview_path: row.cover_preview_path,
                     created_at: row.cover_created_at,
                     size: 0,
-                }) : null,
+                }, res.locals.readStorage) : null,
             })),
         });
     } catch (error) {
@@ -392,7 +413,7 @@ router.get('/:id([0-9a-fA-F-]{36})', async (req: Request, res: Response) => {
 // 查询媒体源状态（媒体标签本身无法读取错误响应正文）
 router.get('/:id([0-9a-fA-F-]{36})/media-status', async (req: Request, res: Response) => {
     try {
-        const file = await getScopedFileById(req.params.id);
+        const file = await getReadFileById(req.params.id, res.locals.readStorage);
         if (!file) return res.status(404).json({ code: 'FILE_NOT_FOUND', error: '文件记录不存在' });
 
         if (file.preview_path && (file.type === 'image' || file.type === 'video')) {
@@ -424,7 +445,7 @@ router.get('/:id([0-9a-fA-F-]{36})/media-status', async (req: Request, res: Resp
 router.get('/:id([0-9a-fA-F-]{36})/preview', async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
-        const file = await getScopedFileById(id);
+        const file = await getReadFileById(id, res.locals.readStorage);
 
         if (!file) {
             return res.status(404).json({ error: '文件不存在' });
@@ -530,7 +551,7 @@ router.get('/:id([0-9a-fA-F-]{36})/preview', async (req: Request, res: Response)
 router.get('/:id([0-9a-fA-F-]{36})/original', async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
-        const file = await getScopedFileById(id);
+        const file = await getReadFileById(id, res.locals.readStorage);
         if (!file) return res.status(404).json({ error: '文件不存在' });
 
         if (CLOUD_SOURCES.has(file.source)) {
@@ -570,7 +591,7 @@ router.get('/:id([0-9a-fA-F-]{36})/original', async (req: Request, res: Response
 router.get('/:id([0-9a-fA-F-]{36})/download-url', async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
-        const file = await getScopedFileById(id);
+        const file = await getReadFileById(id, res.locals.readStorage);
 
         if (!file) {
             return res.status(404).json({ error: '文件不存在' });
@@ -586,7 +607,7 @@ router.get('/:id([0-9a-fA-F-]{36})/download-url', async (req: Request, res: Resp
                     return res.json({ url });
                 } else {
                     // 如果不支持直链，还是返回 API 代理下载 URL
-                    const signedUrl = getSignedUrl(file.id, 'download', 3600);
+                    const signedUrl = getSignedUrl(file.id, 'download', 3600, res.locals.readStorage);
                     return res.json({ url: signedUrl, isRelative: true });
                 }
             } catch (err) {
@@ -597,7 +618,7 @@ router.get('/:id([0-9a-fA-F-]{36})/download-url', async (req: Request, res: Resp
 
         // 2. 本地文件：生成带签名的 URL，指向现有的下载接口
         // 签名有效期 1 小时
-        const signedUrl = getSignedUrl(file.id, 'download', 3600);
+        const signedUrl = getSignedUrl(file.id, 'download', 3600, res.locals.readStorage);
         // 注意：getSignedUrl 返回的是相对路径 /api/files/..., 前端需要拼接 API_BASE
         // 这里直接返回相对路径，前端处理拼接
         return res.json({ url: signedUrl, isRelative: true });
@@ -614,7 +635,7 @@ router.get('/:id([0-9a-fA-F-]{36})/download', async (req: Request, res: Response
         const { id } = req.params;
         console.log(`[Download] Starting download for ID: ${id}`);
 
-        const file = await getScopedFileById(id);
+        const file = await getReadFileById(id, res.locals.readStorage);
 
         if (!file) {
             return res.status(404).json({ error: '文件不存在' });
@@ -667,7 +688,7 @@ router.get('/:id([0-9a-fA-F-]{36})/download', async (req: Request, res: Response
 router.get('/:id([0-9a-fA-F-]{36})/thumbnail', async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
-        const file = await getScopedFileById(id);
+        const file = await getReadFileById(id, res.locals.readStorage);
 
         if (!file) {
             return res.status(404).json({ error: '文件不存在' });

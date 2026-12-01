@@ -27,23 +27,23 @@ function getSignedUrlRouteParts(req: Request): { id?: string; type: SignedUrlTyp
 }
 
 // 生成签名
-export function generateSignature(fileId: string, type: SignedUrlType, expires: number): string;
+export function generateSignature(fileId: string, type: SignedUrlType, expires: number, storage?: string): string;
 export function generateSignature(fileId: string, expires: number): string;
-export function generateSignature(fileId: string, typeOrExpires: SignedUrlType | number, expires?: number): string {
+export function generateSignature(fileId: string, typeOrExpires: SignedUrlType | number, expires?: number, storage?: string): string {
     const type = typeof typeOrExpires === 'number' ? 'preview' : typeOrExpires;
     const expiresTimestamp = typeof typeOrExpires === 'number' ? typeOrExpires : expires;
     if (typeof expiresTimestamp !== 'number') {
         throw new Error('Missing signed URL expiration timestamp');
     }
-    const data = `${fileId}:${type}:${expiresTimestamp}`;
+    const data = `${fileId}:${type}:${expiresTimestamp}${storage ? `:${storage}` : ''}`;
     return crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('hex');
 }
 
 // 生成签名的 URL helper
-export function getSignedUrl(fileId: string, type: SignedUrlType, expiresIn: number = 24 * 60 * 60) {
+export function getSignedUrl(fileId: string, type: SignedUrlType, expiresIn: number = 24 * 60 * 60, storage?: string) {
     const expires = Date.now() + (expiresIn * 1000);
-    const sign = generateSignature(fileId, type, expires);
-    return `/api/files/${fileId}/${type}?sign=${sign}&expires=${expires}`;
+    const sign = generateSignature(fileId, type, expires, storage);
+    return `/api/files/${fileId}/${type}?sign=${sign}&expires=${expires}${storage ? `&storage=${encodeURIComponent(storage)}` : ''}`;
 }
 
 // 验证签名中间件
@@ -70,7 +70,9 @@ export function verifySignedUrl(req: Request): boolean {
     }
 
     // 验证签名
-    const expectedSign = generateSignature(id, type, expiresTimestamp);
+    const storage = req.query.storage;
+    if (storage !== undefined && typeof storage !== 'string') return false;
+    const expectedSign = generateSignature(id, type, expiresTimestamp, storage);
     try {
         const received = Buffer.from(sign, 'hex');
         const expected = Buffer.from(expectedSign, 'hex');

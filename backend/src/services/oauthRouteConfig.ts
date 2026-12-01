@@ -5,32 +5,48 @@ const CALLBACK_PATHS: Record<OAuthProvider, string> = {
     google_drive: '/api/storage/google-drive/callback',
 };
 
+export class OAuthConfigurationError extends Error {}
+
 function exactOrigin(value: string, variable: string): string {
-    if (!value || value === '*') throw new Error(`${variable} 必须配置为精确的 http(s) origin`);
+    if (!value || value === '*') throw new OAuthConfigurationError(`${variable} 必须配置为精确的 http(s) origin`);
     let url: URL;
     try {
         url = new URL(value);
     } catch {
-        throw new Error(`${variable} 必须是有效 URL`);
+        throw new OAuthConfigurationError(`${variable} 必须是有效 URL`);
     }
-    if (!['http:', 'https:'].includes(url.protocol)) throw new Error(`${variable} 必须使用 http(s)`);
+    if (!['http:', 'https:'].includes(url.protocol)) throw new OAuthConfigurationError(`${variable} 必须使用 http(s)`);
     return url.origin;
 }
 
-export function getOAuthRouteConfig(
-    provider: OAuthProvider,
-    env: NodeJS.ProcessEnv = process.env,
-): { redirectUri: string; callbackOrigin: string; frontendOrigin: string } {
+function getOAuthOrigins(env: NodeJS.ProcessEnv) {
     const callbackBase = env.OAUTH_CALLBACK_BASE_URL || env.VITE_API_URL || '';
     const frontendBase = env.OAUTH_FRONTEND_ORIGIN || env.CORS_ORIGIN?.split(',').map(value => value.trim()).find(Boolean) || '';
-    if (!callbackBase) throw new Error('必须配置 OAUTH_CALLBACK_BASE_URL 或 VITE_API_URL 以固定 OAuth callback URI');
+    if (!callbackBase) throw new OAuthConfigurationError('必须配置 OAUTH_CALLBACK_BASE_URL 或 VITE_API_URL 以固定 OAuth callback URI');
     const callbackOrigin = exactOrigin(callbackBase, 'OAUTH_CALLBACK_BASE_URL/VITE_API_URL');
     const frontendOrigin = exactOrigin(frontendBase, 'OAUTH_FRONTEND_ORIGIN/CORS_ORIGIN');
+    return { callbackOrigin, frontendOrigin };
+}
+
+export function getOAuthRouteConfig(provider: OAuthProvider, env: NodeJS.ProcessEnv = process.env) {
+    const origins = getOAuthOrigins(env);
     return {
-        redirectUri: `${callbackOrigin}${CALLBACK_PATHS[provider]}`,
-        callbackOrigin,
-        frontendOrigin,
+        ...origins,
+        redirectUri: `${origins.callbackOrigin}${CALLBACK_PATHS[provider]}`,
     };
+}
+
+export function getOAuthCallbackUrls(env: NodeJS.ProcessEnv = process.env) {
+    try {
+        const { callbackOrigin } = getOAuthOrigins(env);
+        return {
+            redirectUri: `${callbackOrigin}${CALLBACK_PATHS.onedrive}`,
+            googleDriveRedirectUri: `${callbackOrigin}${CALLBACK_PATHS.google_drive}`,
+        };
+    } catch (error) {
+        if (!(error instanceof OAuthConfigurationError)) throw error;
+        return { redirectUri: null, googleDriveRedirectUri: null };
+    }
 }
 
 function escapeHtml(value: string): string {

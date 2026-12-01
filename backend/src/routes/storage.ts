@@ -21,7 +21,7 @@ import { assertPublicStorageEndpoint, assertStorageEndpoint } from '../utils/net
 import { getCurrentStorageScope } from '../utils/fileScope.js';
 import { getAuthToken } from './auth.js';
 import { oauthFlowStore, OAuthFlowError, type OAuthProvider } from '../services/oauthFlowStore.js';
-import { getOAuthRouteConfig, renderOAuthFailurePage, renderOAuthSuccessPage } from '../services/oauthRouteConfig.js';
+import { getOAuthCallbackUrls, getOAuthRouteConfig, OAuthConfigurationError, renderOAuthFailurePage, renderOAuthSuccessPage } from '../services/oauthRouteConfig.js';
 import { deleteStorageAccountWithClient, StorageAccountConflictError, StorageAccountNotFoundError } from '../services/storageAccountLifecycle.js';
 import { logOperationalEvent } from '../services/operationalEvents.js';
 import { webDestructiveConfirmationStore } from '../services/webDestructiveConfirmation.js';
@@ -276,17 +276,13 @@ router.get('/config', requireAuth, async (req: Request, res: Response) => {
         const telegramAllowedUserIdsFromEnv = parseTelegramAllowedUserIds(process.env.TELEGRAM_ALLOWED_USER_IDS || '').length > 0;
         const telegramUserSessionReady = isTelegramUserClientReady();
 
-        const oneDriveOAuth = getOAuthRouteConfig('onedrive');
-        const googleDriveOAuth = getOAuthRouteConfig('google_drive');
-
         res.json({
             provider: provider.name,
             activeAccountId,
             activeAccountName: activeAccount?.name || (provider.name === 'local' ? '服务器本地目录' : undefined),
             capabilities: buildStorageCapabilities(provider.name),
             accounts: accounts.map(account => ({ ...account, capabilities: buildStorageCapabilities(String(account.type)) })),
-            redirectUri: oneDriveOAuth.redirectUri,
-            googleDriveRedirectUri: googleDriveOAuth.redirectUri,
+            ...getOAuthCallbackUrls(),
             telegramUserDownloadEnabled: telegramUserDownloadEnabled === 'true',
             allowUnsafeWebdavEndpoints: allowUnsafeWebdavEndpoints === 'true',
             telegramUserSessionReady,
@@ -775,6 +771,7 @@ router.post('/config/onedrive/auth-url', requireAuth, async (req: Request, res: 
         );
         res.json({ authUrl, flowNonce: flow.flowNonce, expiresAt: flow.expiresAt.toISOString(), callbackOrigin: routeConfig.callbackOrigin });
     } catch (error) {
+        if (error instanceof OAuthConfigurationError) return res.status(503).json({ error: error.message });
         console.error('获取授权 URL 失败:', error);
         res.status(500).json({ error: '获取授权 URL 失败' });
     }
@@ -887,6 +884,7 @@ router.post('/config/google-drive/auth-url', requireAuth, async (req: Request, r
         );
         res.json({ authUrl, flowNonce: flow.flowNonce, expiresAt: flow.expiresAt.toISOString(), callbackOrigin: routeConfig.callbackOrigin });
     } catch (error) {
+        if (error instanceof OAuthConfigurationError) return res.status(503).json({ error: error.message });
         console.error('获取 Google Drive 授权 URL 失败:', error);
         res.status(500).json({ error: '获取授权 URL 失败' });
     }

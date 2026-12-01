@@ -282,7 +282,7 @@ router.post('/complete', async (req: Request, res: Response) => {
         const current = await chunkStore.status(uploadId, owner);
         if (!current) return res.status(404).json({ error: '上传会话不存在' });
         if (current.status === 'completed' && current.completedFileId) {
-            const existing = await query('SELECT id, name, type, size, created_at, source, thumbnail_path FROM files WHERE id = $1', [current.completedFileId]);
+            const existing = await query('SELECT id, name, type, size, created_at, source, folder, thumbnail_path FROM files WHERE id = $1', [current.completedFileId]);
             if (!existing.rows[0]) return res.status(409).json({ error: '完成记录指向的文件不存在' });
             const file = existing.rows[0];
             return res.json({
@@ -297,6 +297,7 @@ router.post('/complete', async (req: Request, res: Response) => {
                     previewUrl: getSignedUrl(file.id, 'preview'),
                     date: file.created_at,
                     source: file.source,
+                    folder: file.folder,
                 },
             });
         }
