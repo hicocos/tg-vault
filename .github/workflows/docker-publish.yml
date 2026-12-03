@@ -1,214 +1,374 @@
-name: Build and Push to GHCR
-
-on:
+# Release operations: deploy/RELEASING.md
+# main/master and pull requests validate only; no stable registry writes.
+name: Validate and release containers
+'on':
   push:
     branches:
-      - main
-      - master
+    - main
+    - master
     tags:
-      - 'v*'
+    - v*
   pull_request:
     branches:
-      - main
-      - master
+    - main
+    - master
   workflow_dispatch:
-
+    inputs:
+      operation:
+        description: Validate only, or release an existing stable tag from main
+        type: choice
+        options:
+        - validate
+        - release
+        default: validate
+      release_tag:
+        description: Existing vX.Y.Z tag; required only for operation=release
+        type: string
+        default: ''
 permissions:
   contents: read
-
+defaults:
+  run:
+    shell: bash
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      publish: ${{ steps.plan.outputs.publish }}
+      candidate_tag: ${{ steps.plan.outputs.candidate_tag }}
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Freeze source and validate release identity
+      id: plan
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_OPERATION: ${{ inputs.operation }}
+        RELEASE_TAG: ${{ inputs.release_tag }}
+      run: |
+        python3 .github/scripts/release-plan.py prepare
   quality:
-    runs-on: ubuntu-latest
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     services:
       postgres:
-        # Match the PostgreSQL 16.15 image pinned by docker-compose.yml.
         image: postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
         env:
           POSTGRES_DB: tgvault_ci
           POSTGRES_USER: tgvault_ci
           POSTGRES_PASSWORD: ci-only-disposable-password
         ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U tgvault_ci -d tgvault_ci"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+        - 5432:5432
+        options: --health-cmd "pg_isready -U tgvault_ci -d tgvault_ci" --health-interval 5s --health-timeout 5s --health-retries
+          10
     env:
       DATABASE_URL: postgresql://tgvault_ci:ci-only-disposable-password@127.0.0.1:5432/tgvault_ci
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            backend/package-lock.json
-            frontend/package-lock.json
-      - name: Use matching PostgreSQL dump client
-        env:
-          POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
-        run: |
-          cat > "$RUNNER_TEMP/pg_dump" <<'SH'
-          #!/bin/sh
-          exec docker exec --env PGHOST --env PGPORT --env PGUSER --env PGPASSWORD --env PGDATABASE --env PGSSLMODE "$POSTGRES_SERVICE_ID" pg_dump "$@"
-          SH
-          chmod +x "$RUNNER_TEMP/pg_dump"
-          echo "PG_DUMP=$RUNNER_TEMP/pg_dump" >> "$GITHUB_ENV"
-          echo "POSTGRES_SERVICE_ID=$POSTGRES_SERVICE_ID" >> "$GITHUB_ENV"
-      - name: Verify backend
-        working-directory: backend
-        run: npm ci && npm audit --omit=dev --audit-level=moderate && npm run schema:check && npm run typecheck && npm run build
-      - name: Verify frontend
-        working-directory: frontend
-        run: npm ci && npm audit --omit=dev --audit-level=moderate && npm run lint && npm run build
-      - name: Generate CycloneDX SBOM release assets
-        run: |
-          npx --yes @cyclonedx/cyclonedx-npm --output-format JSON --output-file backend-sbom.cdx.json backend/package-lock.json
-          npx --yes @cyclonedx/cyclonedx-npm --output-format JSON --output-file frontend-sbom.cdx.json frontend/package-lock.json
-      - name: Upload CycloneDX SBOM release assets
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: cyclonedx-sboms-${{ github.sha }}
-          path: |
-            backend-sbom.cdx.json
-            frontend-sbom.cdx.json
-          if-no-files-found: error
-
-  # 构建 Backend 镜像
-  build-backend:
-    needs: quality
-    runs-on: ubuntu-latest
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24.22.3
+        cache: npm
+        cache-dependency-path: |
+          backend/package-lock.json
+          frontend/package-lock.json
+    - name: Validate release and installer tooling syntax
+      run: |
+        python3 - <<'PY'
+        from pathlib import Path
+        for root in (Path('.github/scripts'), Path('deploy')):
+            for path in root.glob('*.py'):
+                compile(path.read_text(), str(path), 'exec')
+        PY
+        for script in install.sh deploy/*.sh .github/scripts/*.sh; do
+          bash -n "$script"
+        done
+    - name: Use matching PostgreSQL dump client
+      env:
+        POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
+      run: |
+        cat > "$RUNNER_TEMP/pg_dump" <<'SH'
+        #!/bin/sh
+        exec docker exec --env PGHOST --env PGPORT --env PGUSER --env PGPASSWORD --env PGDATABASE --env PGSSLMODE "$POSTGRES_SERVICE_ID" pg_dump "$@"
+        SH
+        chmod +x "$RUNNER_TEMP/pg_dump"
+        echo "PG_DUMP=$RUNNER_TEMP/pg_dump" >> "$GITHUB_ENV"
+        echo "POSTGRES_SERVICE_ID=$POSTGRES_SERVICE_ID" >> "$GITHUB_ENV"
+    - name: Verify backend
+      working-directory: backend
+      run: |
+        npm ci
+        npm audit --omit=dev --audit-level=moderate
+        npm run schema:check
+        npm run typecheck
+        npm run build
+    - name: Verify frontend
+      working-directory: frontend
+      run: |
+        npm ci
+        npm audit --omit=dev --audit-level=moderate
+        npm run lint
+        npm run build
+    - name: Generate CycloneDX SBOMs using the pinned Node toolchain
+      run: |
+        mkdir -p release-assets
+        npm --prefix backend sbom --package-lock-only --omit=dev --sbom-format=cyclonedx > release-assets/backend-sbom.cdx.json
+        npm --prefix frontend sbom --package-lock-only --sbom-format=cyclonedx > release-assets/frontend-sbom.cdx.json
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: release-sboms-${{ github.run_id }}-${{ github.run_attempt }}
+        path: release-assets/*.json
+        if-no-files-found: error
+        retention-days: 30
+  ci-images:
+    needs:
+    - plan
+    - quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    if: needs.plan.outputs.publish != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        component:
+        - backend
+        - frontend
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+    - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+    - uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25
+      with:
+        context: ./${{ matrix.component }}
+        push: false
+        platforms: linux/amd64,linux/arm64
+        build-args: |
+          SOURCE_REVISION=${{ needs.plan.outputs.sha }}
+          SOURCE_VERSION=${{ needs.plan.outputs.version }}
+          VITE_API_URL=
+        sbom: true
+        provenance: mode=max
+  candidates:
+    needs:
+    - plan
+    - quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    if: needs.plan.outputs.publish == 'true'
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component:
+        - backend
+        - frontend
     steps:
-      - name: Checkout code
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata for Backend
-        if: github.event_name != 'pull_request'
-        id: meta-backend
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/tg-vault-backend
-          flavor: latest=false
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=ref,event=branch
-            type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=sha,prefix=
-
-      - name: Build Backend image for PR
-        if: github.event_name == 'pull_request'
-        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
-        with:
-          context: ./backend
-          push: false
-          tags: tg-vault-backend:pr-${{ github.event.pull_request.number }}
-          build-args: |
-            SOURCE_REVISION=${{ github.sha }}
-            SOURCE_VERSION=pr-${{ github.event.pull_request.number }}
-          sbom: true
-          provenance: mode=max
-
-      - name: Build and push Backend
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
-        with:
-          context: ./backend
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta-backend.outputs.tags }}
-          labels: ${{ steps.meta-backend.outputs.labels }}
-          build-args: |
-            SOURCE_REVISION=${{ github.sha }}
-            SOURCE_VERSION=${{ github.ref_name }}
-          sbom: true
-          provenance: mode=max
-
-  # 构建 Frontend 镜像
-  build-frontend:
-    needs: quality
-    runs-on: ubuntu-latest
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+    - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+    - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    - uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25
+      name: Build immutable candidate index
+      id: build
+      with:
+        context: ./${{ matrix.component }}
+        push: true
+        platforms: linux/amd64,linux/arm64
+        tags: ghcr.io/hicocos/tg-vault-${{ matrix.component }}:${{ needs.plan.outputs.candidate_tag }}
+        labels: |
+          org.opencontainers.image.source=https://github.com/hicocos/tg-vault
+          org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
+          org.opencontainers.image.version=${{ needs.plan.outputs.version }}
+        build-args: |
+          SOURCE_REVISION=${{ needs.plan.outputs.sha }}
+          SOURCE_VERSION=${{ needs.plan.outputs.version }}
+          VITE_API_URL=
+        sbom: true
+        provenance: mode=max
+    - name: Record digest and build identity
+      env:
+        SOURCE_SHA: ${{ needs.plan.outputs.sha }}
+        SOURCE_VERSION: ${{ needs.plan.outputs.version }}
+        SOURCE_TAG: ${{ needs.plan.outputs.tag }}
+        COMPONENT: ${{ matrix.component }}
+        IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+      run: |
+        python3 .github/scripts/release-plan.py candidate --component "$COMPONENT" --digest "$IMAGE_DIGEST" --output "candidate/$COMPONENT.json"
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: candidate-${{ matrix.component }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: candidate/*.json
+        if-no-files-found: error
+        retention-days: 30
+  manifest:
+    needs:
+    - plan
+    - quality
+    - candidates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.quality.result == 'success' && needs.candidates.result
+      == 'success' }}
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        pattern: candidate-*-${{ github.run_id }}-${{ github.run_attempt }}
+        merge-multiple: true
+        path: candidate
+    - name: Bind both components to this run and source
+      env:
+        SOURCE_SHA: ${{ needs.plan.outputs.sha }}
+        SOURCE_VERSION: ${{ needs.plan.outputs.version }}
+        SOURCE_TAG: ${{ needs.plan.outputs.tag }}
+      run: |
+        python3 .github/scripts/release-plan.py assemble --directory candidate --output release-assets/release-manifest.json
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: release-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+        path: release-assets/release-manifest.json
+        if-no-files-found: error
+        retention-days: 90
+  smoke:
+    needs:
+    - plan
+    - manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     permissions:
       contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+        - amd64
+        - arm64
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: release-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+        path: release-assets
+    - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+    - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+    - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    - name: Verify index, labels, migrations and paired runtime
+      env:
+        TARGET_PLATFORM: linux/${{ matrix.arch }}
+        SMOKE_LOG_DIR: ${{ runner.temp }}/release-smoke
+      run: |
+        bash .github/scripts/smoke-release.sh release-assets/release-manifest.json "$TARGET_PLATFORM"
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      if: always()
+      with:
+        name: smoke-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/release-smoke
+        if-no-files-found: warn
+        retention-days: 30
+  publish:
+    needs:
+    - plan
+    - quality
+    - candidates
+    - manifest
+    - smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' && needs.quality.result == 'success' && needs.candidates.result
+      == 'success' && needs.manifest.result == 'success' && needs.smoke.result == 'success' }}
+    environment: release
+    concurrency:
+      group: tg-vault-release-production
+      cancel-in-progress: false
+    permissions:
+      contents: write
       packages: write
     steps:
-      - name: Checkout code
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata for Frontend
-        if: github.event_name != 'pull_request'
-        id: meta-frontend
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/tg-vault-frontend
-          flavor: latest=false
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=ref,event=branch
-            type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=sha,prefix=
-
-      - name: Build Frontend image for PR
-        if: github.event_name == 'pull_request'
-        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
-        with:
-          context: ./frontend
-          push: false
-          tags: tg-vault-frontend:pr-${{ github.event.pull_request.number }}
-          build-args: |
-            VITE_API_URL=
-            SOURCE_REVISION=${{ github.sha }}
-            SOURCE_VERSION=pr-${{ github.event.pull_request.number }}
-          sbom: true
-          provenance: mode=max
-
-      - name: Build and push Frontend
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
-        with:
-          context: ./frontend
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta-frontend.outputs.tags }}
-          labels: ${{ steps.meta-frontend.outputs.labels }}
-          build-args: |
-            VITE_API_URL=
-            SOURCE_REVISION=${{ github.sha }}
-            SOURCE_VERSION=${{ github.ref_name }}
-          sbom: true
-          provenance: mode=max
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ needs.plan.outputs.sha }}
+        persist-credentials: false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: release-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+        path: release-assets
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: release-sboms-${{ github.run_id }}-${{ github.run_attempt }}
+        path: release-assets
+    - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+    - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    - name: Promote verified digests and publish Release last
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        python3 .github/scripts/publish-release.py publish --manifest release-assets/release-manifest.json --assets-dir release-assets
+  result:
+    needs:
+    - plan
+    - quality
+    - ci-images
+    - candidates
+    - manifest
+    - smoke
+    - publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    if: always()
+    steps:
+    - name: Summarize the correct gate for this event
+      env:
+        NEEDS_JSON: ${{ toJSON(needs) }}
+      run: |
+        python3 - <<'PY'
+        import json, os, sys
+        jobs = json.loads(os.environ['NEEDS_JSON'])
+        required = ['plan', 'quality']
+        release = jobs['plan'].get('outputs', {}).get('publish') == 'true'
+        required += ['candidates', 'manifest', 'smoke', 'publish'] if release else ['ci-images']
+        failed = [name for name in required if jobs[name]['result'] != 'success']
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+            out.write('## TG Vault release gate\n\n')
+            for name in required:
+                out.write(f"- {name}: {jobs[name]['result']}\n")
+        if failed:
+            print('Required jobs did not succeed: ' + ', '.join(failed), file=sys.stderr)
+            sys.exit(1)
+        PY

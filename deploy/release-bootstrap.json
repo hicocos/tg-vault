@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "repository": "hicocos/tg-vault",
+  "tag": "v3.1.0",
+  "version": "3.1.0",
+  "revision": "09c2457bd764932d66dad413ba25c6f1a992058b",
+  "run_id": "46692526317",
+  "run_attempt": "1",
+  "platforms": ["linux/amd64", "linux/arm64"],
+  "images": {
+    "backend": {
+      "repository": "ghcr.io/hicocos/tg-vault-backend",
+      "digest": "sha256:75caea5bfffb486ff63209d4603edb521286b94b7c6dcdc9a3ad3d9f53b563f0"
+    },
+    "frontend": {
+      "repository": "ghcr.io/hicocos/tg-vault-frontend",
+      "digest": "sha256:d573d447bbea39d619929c7576adc30eed89ecefa990ae768a4a5d0bd5b95ecf"
+    }
+  }
+}

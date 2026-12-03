@@ -40,7 +40,7 @@ BACKUP_DIR=/path/to/secure-backups ./deploy/backup.sh
 curl -fsSL https://raw.githubusercontent.com/hicocos/tg-vault/main/install.sh | bash
 ```
 
-安装器快进更新源码，准备配套 `latest` 镜像，停止旧应用后执行独立迁移，再替换前后端。保留原配置和挂载，不自动迁移文件。
+安装器快进更新源码，从同一已公开 Release 的清单固定两端镜像 digest，验证后停止旧应用并执行独立迁移，再替换前后端。健康成功后保存配套版本；清单或镜像失败时停止，不自动构建 main。保留原配置和挂载，不自动迁移文件。
 
 - 本地修改、detached HEAD 或无法快进时停止，不强行覆盖。
 - 固定源码或已手动更新时可用 `--skip-source-update`。

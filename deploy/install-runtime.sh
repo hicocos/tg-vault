@@ -8,22 +8,45 @@ prepare_install_compose() {
   INSTALL_COMPOSE_ARGS=()
   INSTALL_COMPAT_FILE=''
   INSTALL_SOURCE_IMAGE_FILE=''
+  INSTALL_RELEASE_MANIFEST=''
+  # Existing .env is authoritative. Ambient shell pins must not change the
+  # deployment being inspected; candidate pins are set only after verification.
+  TG_VAULT_BACKEND_IMAGE="$(read_env TG_VAULT_BACKEND_IMAGE)"
+  TG_VAULT_FRONTEND_IMAGE="$(read_env TG_VAULT_FRONTEND_IMAGE)"
+  export TG_VAULT_BACKEND_IMAGE TG_VAULT_FRONTEND_IMAGE
   INSTALL_QBITTORRENT_INTEGRATION="$(read_env QBITTORRENT_HOST_INTEGRATION)"
   if [[ "$INSTALL_QBITTORRENT_INTEGRATION" == true ]]; then
     INSTALL_COMPOSE_ARGS=(--project-directory "$PWD" --env-file "$PWD/.env" -f "$PWD/docker-compose.yml" -f "$PWD/docker-compose.qbittorrent.yml")
   fi
-  trap 'rm -f "${INSTALL_COMPAT_FILE:-}" "${INSTALL_SOURCE_IMAGE_FILE:-}"' EXIT
+  trap 'rm -f "${INSTALL_COMPAT_FILE:-}" "${INSTALL_SOURCE_IMAGE_FILE:-}" "${INSTALL_RELEASE_MANIFEST:-}"' EXIT
+}
+
+prepare_release_images() {
+  local resolved_env key value
+  INSTALL_STAGE=resolve-release
+  INSTALL_RELEASE_MANIFEST="$(mktemp "${TMPDIR:-/tmp}/tg-vault-release.XXXXXX.json")"
+  python3 "$SCRIPT_DIR/release-manifest.py" resolve > "$INSTALL_RELEASE_MANIFEST"
+  resolved_env="$(python3 "$SCRIPT_DIR/release-manifest.py" environment "$INSTALL_RELEASE_MANIFEST")"
+  while IFS='=' read -r key value; do
+    case "$key" in
+      RELEASE_REVISION|RELEASE_VERSION|TG_VAULT_BACKEND_IMAGE|TG_VAULT_FRONTEND_IMAGE) export "$key=$value" ;;
+      *) echo '发布清单返回了未识别的环境字段。' >&2; return 1 ;;
+    esac
+  done <<< "$resolved_env"
+  INSTALL_STAGE=verify-release-config
+  installer_compose config --format json | python3 "$SCRIPT_DIR/release-manifest.py" verify-config "$INSTALL_RELEASE_MANIFEST"
+  echo "已锁定已发布版本 $RELEASE_VERSION（$RELEASE_REVISION）；使用前后端不可变 digest。"
 }
 
 prepare_source_build() {
   local override
   if [[ -n "${COMPOSE_FILE:-}" ]]; then
-    echo "源码兜底不支持 COMPOSE_FILE；请使用项目的标准 Compose 配置。" >&2
+    echo "源码构建不支持 COMPOSE_FILE；请使用项目的标准 Compose 配置。" >&2
     return 1
   fi
   for override in compose.override.yaml compose.override.yml docker-compose.override.yml docker-compose.override.yaml; do
     if [[ -f "$override" ]]; then
-      echo "源码兜底检测到额外 Compose 覆盖文件；为保护自定义配置，已停止自动切换。" >&2
+      echo "源码构建检测到额外 Compose 覆盖文件；为保护自定义配置，已停止自动切换。" >&2
       return 1
     fi
   done
@@ -56,24 +79,23 @@ PY
 }
 
 verify_application_image_pair() {
-  local service image expected='' revision
+  local service image metadata
   for service in backend frontend; do
     image="$(installer_compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"][sys.argv[1]]["image"])' "$service")"
-    revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" || return 1
-    if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
-      echo "镜像缺少有效源码修订，不能确认前后端属于同一发布。" >&2
-      return 1
+    if [[ "${INSTALL_FROM_SOURCE:-false}" == true ]]; then
+      metadata="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}' "$image")"
+      if [[ "$metadata" != "$RELEASE_REVISION $RELEASE_VERSION" ]]; then
+        echo "源码镜像的修订/版本与本次构建不一致，暂不替换线上服务。" >&2
+        return 1
+      fi
+    else
+      docker image inspect "$image" | python3 "$SCRIPT_DIR/release-manifest.py" verify-image "$INSTALL_RELEASE_MANIFEST" "$service"
     fi
-    if [[ -n "$expected" && "$revision" != "$expected" ]]; then
-      echo "前后端 latest 镜像修订不一致，暂不替换线上服务。" >&2
-      return 1
-    fi
-    expected="$revision"
   done
 }
 
 build_application_images() {
-  echo '切换到本地源码构建；数据库、文件挂载和已有密钥保持不变。'
+  echo '已显式选择 --build：使用当前源码构建；数据库、文件挂载和已有密钥保持不变。'
   INSTALL_STAGE=source-environment
   INSTALL_CHECK_BUILD=true check_environment
   prepare_source_build
@@ -83,6 +105,8 @@ build_application_images() {
   installer_compose build backend
   INSTALL_STAGE=build-frontend
   installer_compose build frontend
+  INSTALL_STAGE=verify-source-images
+  verify_application_image_pair
 }
 
 assert_database_credentials_safe() {
@@ -103,6 +127,7 @@ installer_failure() {
   local status="$1"
   trap - ERR
   echo "TG Vault 部署失败（阶段：${INSTALL_STAGE:-unknown}，退出码：$status）。" >&2
+  echo "失败时不自动切换到 main 源码或回退数据库；原有镜像 pins 未被本次失败覆盖。" >&2
   echo "未自动删除数据卷或重置密码。排障请运行：" >&2
   echo "  docker compose ps --all" >&2
   echo "  docker compose logs --tail=80 postgres backend frontend" >&2
@@ -128,14 +153,12 @@ start_installation() {
   if [[ "${INSTALL_FROM_SOURCE:-false}" == true ]]; then
     build_application_images
   else
+    prepare_release_images
     INSTALL_STAGE=pull-application
-    echo '正在拉取 GHCR 最新前后端镜像（latest）...'
-    if installer_compose pull backend frontend && verify_application_image_pair; then
-      echo '最新镜像拉取完成；无需在本机编译。'
-    else
-      echo '镜像拉取失败、架构不支持或发布不完整，使用本地源码兜底。' >&2
-      build_application_images
-    fi
+    echo '正在拉取已发布版本的前后端镜像...'
+    installer_compose pull backend frontend
+    INSTALL_STAGE=verify-release-images
+    verify_application_image_pair
   fi
   INSTALL_STAGE=postgres
   # The first install MUST start its dependency. Existing database containers are
@@ -153,5 +176,9 @@ start_installation() {
   installer_compose up -d --no-build --pull never --no-deps --wait --wait-timeout "$timeout" backend frontend
   INSTALL_STAGE=verify
   installer_compose ps
+  if [[ "${INSTALL_FROM_SOURCE:-false}" != true ]]; then
+    INSTALL_STAGE=persist-release-pins
+    python3 "$SCRIPT_DIR/release-manifest.py" persist-pins "$INSTALL_RELEASE_MANIFEST" "$PWD/.env"
+  fi
   trap - ERR
 }

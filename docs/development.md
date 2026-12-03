@@ -111,8 +111,8 @@ npm --prefix backend run schema:check
 1. 检查待提交文件与历史中的凭证、session、数据库导出及私有信息；截图与日志也需脱敏。秘密曾提交时先撤销或轮换，再协商清理历史，不能只删当前文件。
 2. 提交完整新增源码，确认不包含测试文件、测试脚本及无关产物；两端 `package.json`、锁文件根版本及 `CHANGELOG.md` 保持一致。
 3. 在无私有配置的干净副本完成上述检查，再以无敏感内容的小文件验证登录、上传与下载。
-4. 推送默认分支会在 CI 通过后更新 GHCR `latest`；`v<版本>` 标签发布版本镜像，PR 不推送镜像。CI 同时生成 SBOM 和 provenance；首次发布确认两个 GHCR 包可公开拉取。
-5. CI 通过且镜像就绪后创建 GitHub Release，说明取自更新日志对应版本。Fork 须同步修改镜像、部署来源和更新检测仓库。
+4. 默认分支与 PR 只做检查和双架构镜像构建，不更新 GHCR `latest`。新的 `v<版本>` 标签触发候选构建、双平台配对验收和镜像晋级，全部成功后由同一工作流最后公开 GitHub Release。不要提前手动发布 Release，也不要移动已公开 tag。
+5. 发布清单将同一 commit 的两个镜像 digest 绑定在一起。安装升级保持原命令，由安装器选择已公开的配套镜像；失败处理、重跑方式、渠道回滚和数据库恢复见[发布运维说明](https://github.com/hicocos/tg-vault/blob/main/deploy/RELEASING.md)。Fork 须明确同步修改受限仓库、镜像、部署来源和更新检测仓库。
 
 生产升级步骤见[部署指南](../deploy/DEPLOY.md)。
 

@@ -29,7 +29,7 @@ case "$argument" in
 未设置 MCP 地址时自动使用 API 地址的 /mcp，无需额外填写。
 --non-interactive  不读取输入或安装软件；从 .env 或环境变量取值，配置不足时退出。
 --skip-source-update  使用当前源码，不拉取 Git 更新。
---build  跳过 latest 镜像拉取，强制使用当前源码构建。
+--build  跳过稳定发布门禁，明确使用当前源码构建（开发/恢复用途）。
 --compat  本次构建不生成 SBOM/provenance，适用于较旧 Compose/镜像存储；不改原配置。
 EOF
     exit 0
@@ -95,10 +95,41 @@ update_source() {
   echo "代码已是最新。"
 }
 
-update_source
-
 source "$SCRIPT_DIR/install-environment.sh"
 check_environment
+
+# Serialize source reload, configuration, image selection and database changes.
+# Keep the lock file inside Git metadata (or ignored .env.* for source copies).
+# An inherited descriptor survives the exec after a fast-forward source update.
+INSTALL_LOCK_PATH="$(git rev-parse --git-path tg-vault-install.lock 2>/dev/null || printf '%s' "$PWD/.env.install.lock")"
+if ! python3 - "$INSTALL_LOCK_PATH" <<'PY'
+import os, sys
+try:
+    opened, target = os.fstat(9), os.stat(sys.argv[1])
+    sys.exit((opened.st_dev, opened.st_ino) != (target.st_dev, target.st_ino))
+except OSError:
+    sys.exit(1)
+PY
+then
+  if [[ -L "$INSTALL_LOCK_PATH" ]]; then
+    echo '安装锁不能是符号链接。' >&2
+    exit 1
+  fi
+  INSTALL_PREVIOUS_UMASK="$(umask)"
+  umask 077
+  exec 9>>"$INSTALL_LOCK_PATH"
+  umask "$INSTALL_PREVIOUS_UMASK"
+fi
+python3 - <<'PY'
+import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except (BlockingIOError, OSError):
+    print('已有安装/升级进程正在操作此目录；本次未修改配置或服务。', file=sys.stderr)
+    sys.exit(1)
+PY
+
+update_source
 
 normalize_origin() {
   python3 "$SCRIPT_DIR/install-config.py" origin "$1"

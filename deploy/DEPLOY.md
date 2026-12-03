@@ -7,7 +7,7 @@
 ## 1. 前置条件
 
 - Linux、Bash 4+、Python 3.7+、Git、Docker Engine 和 Compose 插件；一键下载入口还需要 curl。当前用户能访问 Docker daemon。镜像安装无需 Node.js、npm 或 Buildx。
-- Compose 需支持健康等待和镜像拉取策略，检查基线为 2.18+。源码构建需要 Buildx；默认构建证明要求 Compose 2.39+，较旧构建环境可加 `--compat`。不支持 Python `docker-compose` v1；源码兜底遇到额外 Compose 覆盖文件会停止，避免丢失自定义部署配置。
+- Compose 需支持健康等待和镜像拉取策略，检查基线为 2.18+。源码构建需要 Buildx；默认构建证明要求 Compose 2.39+，较旧构建环境可加 `--compat`。不支持 Python `docker-compose` v1；显式源码构建遇到额外 Compose 覆盖文件会停止，避免丢失自定义部署配置。
 - Web 与 API 两个域名解析到服务器，例如 `cloud.example.com`、`api.example.com`。使用同一主域名下的 HTTPS 子域名，避免 `SameSite=Lax` Cookie 的跨站限制。
 - 宿主机 Nginx、管理面板或其他反向代理与证书；独立存储磁盘应提前挂载，并留足下载暂存和备份空间。
 
@@ -68,11 +68,13 @@ curl -fsSL https://raw.githubusercontent.com/hicocos/tg-vault/main/install.sh | 
 安装器更新当前分支源码后，依次：
 
 1. 校验部署配置与原有 `/data` 挂载。
-2. 拉取配套的 GHCR `latest` 镜像；拉取失败、架构不支持或发布不完整时尝试源码构建。
+2. 从同一个已公开 Release 的清单固定前后端 digest，拉取并核对版本和提交号；清单、拉取或配对校验失败时停止，不自动构建当前 main。既有 `v3.1.0` 使用限定的历史配对记录过渡。
 3. 启动并等待 PostgreSQL 健康，保留已有数据库容器。
-4. 停止旧应用，使用目标 backend 镜像执行数据库迁移；成功后替换前后端并检查健康状态。迁移失败时保持应用停止。
+4. 停止旧应用，使用目标 backend 镜像执行数据库迁移；成功后替换前后端并检查健康状态。健康成功后原子保存两个镜像 pins，迁移失败时保持应用停止。
 
 健康检查默认等待 180 秒，可用 `INSTALL_HEALTH_TIMEOUT=600 ./deploy/install.sh` 调整（30–1800 秒）。强制源码构建使用 `--build`，较旧构建环境可加 `--compat`。
+
+安装器入口和参数保持兼容。`--build` 明确选择当前源码，不属于稳定发布门禁；普通升级继续使用安装器自动选择新的已公开版本。完整发布门禁与恢复机制见[发布运维说明](https://github.com/hicocos/tg-vault/blob/main/deploy/RELEASING.md)。
 
 手动运行 Compose 需要自行准备 `.env` 和数据库密码；密码包含 URL 保留字符时还要为连接串提供 URL 编码后的 `DB_PASSWORD_URI`，数据库原密码不变。直接 Compose 使用历史 named volume 默认值，不会执行安装器的目录选择/密钥保护逻辑。首次安装确认配置后可运行：
 
@@ -97,6 +99,8 @@ Compose 会在 PostgreSQL 健康后运行独立 `db-migrate` 服务，迁移成�
 数据库 CLI 为 `node dist/scripts/database.js status|plan|migrate|check`。`status` 查看账本，`plan` 列出待执行迁移，`check` 验证版本，三者均只读；只有 `migrate` 执行初始化及迁移。超时参数见[配置参考](../docs/configuration.md)。
 
 已有部署必须先完成第 7 节的协调备份并准备好目标镜像，再停止旧应用，不能让旧 workers 与 DDL 同时运行。以下命令逐条执行；任何一步失败立即停止，保持应用停止，不继续最后一步：
+
+新安装器成功后会在 `.env` 固定 `TG_VAULT_BACKEND_IMAGE`、`TG_VAULT_FRONTEND_IMAGE`。以下手动命令使用已经选定的那一对镜像，不会自动改为新的 Release；通常升级请运行 `./deploy/install.sh`。手动选择新版本时，两项必须取自同一已公开发布清单的 digest，不能只修改一端。
 
 ```bash
 docker compose pull backend frontend db-migrate

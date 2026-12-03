@@ -1,0 +1,56 @@
+# Release operations: deploy/RELEASING.md
+# main/master and pull requests validate only; no stable registry writes.
+name: Recover or roll back release channel
+'on':
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Recover an interrupted journal, or roll stable back to a published tag
+        required: true
+        type: choice
+        options:
+        - recover
+        - rollback
+      tag:
+        description: Journal/release tag for recover, or published stable version tag for rollback
+        required: true
+        type: string
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  recover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    if: github.repository == 'hicocos/tg-vault' && github.ref == 'refs/heads/main'
+    environment: release
+    concurrency:
+      group: tg-vault-release-production
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+    - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    - name: Recover or roll back under the same publication lock
+      env:
+        GH_TOKEN: ${{ github.token }}
+        OPERATION: ${{ inputs.operation }}
+        TARGET_TAG: ${{ inputs.tag }}
+      run: |
+        case "$OPERATION" in
+          recover|rollback) ;;
+          *) echo 'Unknown operation' >&2; exit 2 ;;
+        esac
+        python3 .github/scripts/publish-release.py "$OPERATION" --tag "$TARGET_TAG"
