@@ -629,7 +629,7 @@ export async function handleStatus(message: Api.Message, locale?: TelegramLocale
 export async function handleStorage(message: Api.Message, locale?: TelegramLocale): Promise<void> {
     try {
         const scope = await getCurrentStorageScope();
-        const diskPath = os.platform() === 'win32' ? 'C:' : '/';
+        const diskPath = os.platform() === 'win32' ? 'C:' : path.resolve(UPLOAD_DIR);
         const diskSpace = await checkDiskSpace(diskPath);
 
         // Fetch stats for the active account
