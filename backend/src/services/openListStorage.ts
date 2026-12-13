@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import type { IStorageProvider } from './storage.js';
 import type { StorageReadOptions, StorageWriteOptions } from './storage/contracts.js';
+import { MediaSourceMissingError } from './mediaProxyError.js';
 import { trackUploadProgress } from './storage/uploadProgress.js';
 import { fetchPublicHttpUrl } from '../utils/networkSecurity.js';
 import { isRecord } from '../utils/typeGuards.js';
@@ -389,8 +390,19 @@ export class OpenListStorageProvider implements IStorageProvider {
         return storedPath;
     }
 
+    private async getReadInfo(storedPath: string, signal?: AbortSignal): Promise<OpenListFileInfo> {
+        try {
+            const info = await this.getInfo(storedPath, signal);
+            if (info.is_dir) throw new OpenListRequestError('OpenList 目标不是文件');
+            return info;
+        } catch (error) {
+            if (isMissingOpenListObject(error)) throw new MediaSourceMissingError('not_found');
+            throw error;
+        }
+    }
+
     async getFileStream(storedPath: string, options?: StorageReadOptions): Promise<NodeJS.ReadableStream> {
-        const info = await this.getInfo(storedPath, options?.signal);
+        const info = await this.getReadInfo(storedPath, options?.signal);
         if (!info.raw_url) throw new OpenListRequestError('OpenList 未返回可读取的文件地址');
         let rawUrl: URL;
         try {
@@ -398,7 +410,7 @@ export class OpenListStorageProvider implements IStorageProvider {
         } catch (error) {
             throw new OpenListRequestError('OpenList 返回了不安全的文件地址', { cause: error });
         }
-        const headers = new Headers();
+        const headers = new Headers({ 'Accept-Encoding': 'identity' });
         if (options?.range) headers.set('Range', options.range);
         const response = await this.fetchWithTimeoutAbsolute(rawUrl.toString(), { method: 'GET', headers, signal: options?.signal }, this.requestTimeoutMs);
         if (!response.ok && response.status !== 206) {
@@ -421,8 +433,7 @@ export class OpenListStorageProvider implements IStorageProvider {
     }
 
     async getFileAvailability(storedPath: string): Promise<{ available: true }> {
-        const info = await this.getInfo(storedPath);
-        if (info.is_dir) throw new OpenListRequestError('OpenList 目标不是文件');
+        await this.getReadInfo(storedPath);
         return { available: true };
     }
 

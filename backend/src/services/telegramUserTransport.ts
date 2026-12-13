@@ -23,6 +23,12 @@ const signals = new AsyncLocalStorage<{ signal?: AbortSignal; onWait?: (waiting:
 const VERSION = '2.26.22';
 const EXHAUSTED: Record<string, true> = { EADDRNOTAVAIL: true, EMFILE: true, ENFILE: true, ENOBUFS: true };
 
+// Only the runtime class matters here. Narrowing GramJS's generic AnyRequest
+// union at the call site makes TypeScript compare every pair of TL requests.
+function isFileRead(request: unknown): boolean {
+    return request instanceof Api.upload.GetFile;
+}
+
 export async function withUserTransportSignal<T>(signal: AbortSignal | undefined, operation: () => Promise<T>, onWait?: (waiting: boolean) => void): Promise<T> {
     signal?.throwIfAborted();
     return signals.run({ signal, onWait }, operation);
@@ -347,7 +353,7 @@ export function ownUserTransport<T extends TelegramClient>(client: T, options: {
     const enqueue = async (sender: OwnedSender, owner: SenderOwner, state: OwnedState, signal: AbortSignal): Promise<unknown> => {
         let query: unknown = state.request;
         while (query && typeof query === 'object' && 'query' in query) query = query.query;
-        const file = query instanceof Api.upload.GetFile;
+        const file = isFileRead(query);
         const liveness = query instanceof Api.Ping || query instanceof Api.PingDelayDisconnect;
         const release = await acquire(file, signal, liveness);
         const requestEpisode = floodEpisode;
@@ -761,7 +767,7 @@ export function ownUserTransport<T extends TelegramClient>(client: T, options: {
                         const message = error && typeof error === 'object' && 'errorMessage' in error && typeof error.errorMessage === 'string'
                             ? error.errorMessage : error instanceof Error ? error.message : '';
                         const transient = error instanceof errors.ServerError || /^(USER_CONNECTION_LOST|connection_lost|USER_REQUEST_TIMEOUT|ECONNRESET|ETIMEDOUT|RPC_CALL_FAIL|RPC_MCGET_FAIL|TIMEOUT|Timeout)$/.test(message);
-                        if (!(request instanceof Api.upload.GetFile) || retry >= 2 || !transient) throw error;
+                        if (!isFileRead(request) || retry >= 2 || !transient) throw error;
                         signal.throwIfAborted();
                         const timeout = error instanceof Error ? requestTimeouts.get(error) : undefined;
                         const owner = owners.get(sender)!;

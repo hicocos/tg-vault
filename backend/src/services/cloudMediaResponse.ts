@@ -29,6 +29,8 @@ export function buildCloudMediaResponse(input: CloudMediaResponseInput): CloudMe
         'Accept-Ranges': acceptRanges || 'bytes',
     };
     if (contentRange && status === 206) headers['Content-Range'] = contentRange;
-    if (contentLength) headers['Content-Length'] = contentLength;
+    // HTTP 客户端会自动解压。压缩前后的长度不同，沿用上游长度会截断下载。
+    const encoding = firstHeader(input.upstreamHeaders, 'content-encoding');
+    if (contentLength && (!encoding || encoding === 'identity')) headers['Content-Length'] = contentLength;
     return { status, headers };
 }

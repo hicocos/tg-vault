@@ -1,19 +1,22 @@
 import type { Readable } from 'node:stream';
 import type { StorageUploadProgress } from './contracts.js';
 
-/** Observe delivered data without attaching a listener that starts flowing before the uploader. */
+// 直接监听 data 会让流在调用方接入前开始传输，丢失已读字节。
+export function observeStreamData<T extends NodeJS.ReadableStream>(source: T, onData: (chunk: Buffer | string) => void): T {
+    const emit = source.emit;
+    source.emit = function (event: string | symbol, ...args: unknown[]): boolean {
+        if (event === 'data') onData(args[0] as Buffer | string);
+        return emit.call(this, event, ...args);
+    };
+    return source;
+}
+
 export function trackUploadProgress<T extends Readable>(source: T, totalBytes: number, onProgress?: StorageUploadProgress): T {
     if (!onProgress) return source;
     let transferredBytes = 0;
-    const emit = source.emit;
-    source.emit = function (event: string | symbol, ...args: unknown[]): boolean {
-        if (event === 'data') {
-            const chunk = args[0] as Buffer | string;
-            transferredBytes = Math.min(totalBytes, transferredBytes + Buffer.byteLength(chunk));
-            onProgress(transferredBytes, totalBytes);
-        }
-        return emit.call(this, event, ...args);
-    };
     onProgress(0, totalBytes);
-    return source;
+    return observeStreamData(source, chunk => {
+        transferredBytes = Math.min(totalBytes, transferredBytes + Buffer.byteLength(chunk));
+        onProgress(transferredBytes, totalBytes);
+    });
 }

@@ -4,7 +4,7 @@ import OSS from 'ali-oss';
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { getSignedUrl as getS3SignedUrl } from '@aws-sdk/s3-request-presigner';
 import { AuthType, createClient, WebDAVClient } from 'webdav';
-import { google, type drive_v3 } from 'googleapis';
+import * as google from '@googleapis/drive';
 import { query, pool } from '../db/index.js';
 import { summarizeStorageProbeFailure } from '../utils/storageProbe.js';
 import { isRecord } from '../utils/typeGuards.js';
@@ -33,7 +33,7 @@ import { addAbortSignal } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { buildStorageAccountDetails, editableStorageCredentials } from '../utils/storageAccountDetails.js';
 import { setTimeout as delay } from 'node:timers/promises';
-import { trackUploadProgress } from './storage/uploadProgress.js';
+import { observeStreamData, trackUploadProgress } from './storage/uploadProgress.js';
 
 export class StorageQuotaCooldownError extends Error {
     provider: string;
@@ -187,12 +187,12 @@ export class AliyunOSSStorageProvider implements IStorageProvider {
 
     async getFileStream(storedPath: string, options?: StorageReadOptions): Promise<NodeJS.ReadableStream> {
         try {
-            if (options?.signal) {
-                options.signal.throwIfAborted();
+            if (options?.signal || options?.range) {
+                options.signal?.throwIfAborted();
                 // ali-oss getStream does not expose request cancellation before headers.
                 const response = await axios.get(this.client.signatureUrl(storedPath, { expires: 60 }), {
                     responseType: 'stream', signal: options.signal,
-                    headers: options.range ? { Range: options.range } : undefined,
+                    headers: { 'Accept-Encoding': 'identity', ...(options.range ? { Range: options.range } : {}) },
                 });
                 return Object.assign(response.data, { upstreamStatus: response.status, upstreamHeaders: response.headers });
             }
@@ -316,15 +316,19 @@ export class S3StorageProvider implements IStorageProvider {
             const command = new GetObjectCommand({
                 Bucket: this.bucket,
                 Key: storedPath,
-                ...(options?.signal && options.range ? { Range: options.range } : {}),
+                ...(options?.range ? { Range: options.range } : {}),
             });
             const response = await this.client.send(command, { abortSignal: options?.signal });
-            if (options?.signal) return Object.assign(response.Body as NodeJS.ReadableStream, {
+            return Object.assign(response.Body as NodeJS.ReadableStream, {
                 upstreamStatus: response.$metadata.httpStatusCode,
-                upstreamHeaders: { 'content-range': response.ContentRange, etag: response.ETag, 'last-modified': response.LastModified?.toUTCString() },
+                upstreamHeaders: {
+                    'content-range': response.ContentRange,
+                    'content-length': response.ContentLength,
+                    'accept-ranges': response.AcceptRanges,
+                    etag: response.ETag,
+                    'last-modified': response.LastModified?.toUTCString(),
+                },
             });
-            // AWS SDK v3 response.Body is a SDK stream, which can be piped
-            return response.Body as NodeJS.ReadableStream;
         } catch (error: any) {
             console.error('[S3] Get stream failed:', error.message);
             throw new Error(`S3 get stream failed: ${error.message}`, { cause: error });
@@ -501,34 +505,26 @@ export class WebDAVStorageProvider implements IStorageProvider {
     }
 
     async getFileStream(storedPath: string, options?: StorageReadOptions): Promise<NodeJS.ReadableStream> {
-        let timeout: ReturnType<typeof setTimeout> | undefined;
+        const controller = new AbortController();
+        const signal = options?.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+        const timeout = setTimeout(() => {
+            controller.abort(new Error(`WebDAV download timed out after ${this.requestTimeoutMs}ms`));
+        }, this.requestTimeoutMs);
+        const clear = () => clearTimeout(timeout);
         try {
-            const controller = new AbortController();
-            const refresh = () => {
-                clearTimeout(timeout);
-                timeout = setTimeout(() => {
-                    controller.abort(new Error(`WebDAV download timed out after ${this.requestTimeoutMs}ms`));
-                }, this.requestTimeoutMs);
-            };
-            const signal = options?.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
-            refresh();
-            let stream: NodeJS.ReadableStream;
-            if (options?.range || options?.signal) {
-                const response = await this.client.customRequest(`/${storedPath}`, {
-                    method: 'GET', ...(options.range ? { headers: { Range: options.range } } : {}), signal,
-                });
-                if (!response.body) throw new Error('WebDAV download returned no response body');
-                stream = Object.assign(response.body, { upstreamStatus: response.status, upstreamHeaders: response.headers });
-            } else {
-                stream = this.client.createReadStream(`/${storedPath}`, { signal });
-            }
-            stream.on('data', refresh);
-            stream.once('end', () => clearTimeout(timeout));
-            stream.once('close', () => clearTimeout(timeout));
-            stream.once('error', () => clearTimeout(timeout));
-            return stream;
+            const response = await this.client.customRequest(`/${storedPath}`, {
+                method: 'GET', signal,
+                headers: { 'Accept-Encoding': 'identity', ...(options?.range ? { Range: options.range } : {}) },
+            });
+            if (!response.body) throw new Error('WebDAV download returned no response body');
+            const stream = observeStreamData(response.body, () => timeout.refresh());
+            stream.once('end', clear);
+            stream.once('close', clear);
+            stream.once('error', clear);
+            return Object.assign(stream, { upstreamStatus: response.status, upstreamHeaders: response.headers });
         } catch (error: any) {
-            clearTimeout(timeout);
+            clear();
+            if (error.status === 404) throw new MediaSourceMissingError('not_found');
             console.error('[WebDAV] Get stream failed:', error.message);
             throw new Error(`WebDAV get stream failed: ${error.message}`, { cause: error });
         }
@@ -810,13 +806,13 @@ export class OneDriveStorageProvider implements IStorageProvider {
             const response = await axios.get(
                 `https://graph.microsoft.com/v1.0/me/drive/items/${storedPath}/content`,
                 {
-                    headers: { 'Authorization': `Bearer ${token}`, ...(options?.signal && options.range ? { Range: options.range } : {}) },
+                    headers: { Authorization: `Bearer ${token}`, 'Accept-Encoding': 'identity', ...(options?.range ? { Range: options.range } : {}) },
                     responseType: 'stream',
                     timeout: 60000,
                     signal: options?.signal,
                 }
             );
-            return options?.signal ? Object.assign(response.data, { upstreamStatus: response.status, upstreamHeaders: response.headers }) : response.data;
+            return Object.assign(response.data, { upstreamStatus: response.status, upstreamHeaders: response.headers });
         } catch (error: any) {
             console.error('[OneDrive] Get file stream failed:', {
                 fileId: storedPath,
@@ -825,6 +821,12 @@ export class OneDriveStorageProvider implements IStorageProvider {
             });
             throw new Error(`OneDrive download failed: ${error.response?.data?.error?.message || error.message}`, { cause: error });
         }
+    }
+
+    async getFileAvailability(storedPath: string): Promise<{ available: true }> {
+        // OneDrive 的存储标识是项目 ID。查询下载地址只读取该项目的元数据。
+        await this.getPreviewUrl(storedPath);
+        return { available: true };
     }
 
     /**
@@ -854,6 +856,7 @@ export class OneDriveStorageProvider implements IStorageProvider {
 
             return downloadUrl;
         } catch (error: any) {
+            if (error.response?.status === 404) throw new MediaSourceMissingError('not_found');
             console.error('[OneDrive] Get preview URL failed:', {
                 fileId: storedPath,
                 status: error.response?.status,
@@ -1091,7 +1094,7 @@ export class GoogleDriveStorageProvider implements IStorageProvider {
             if (!parentId) return false;
         }
         // Use the same parent resolution as uploads, but never ensure/create a folder here.
-        const drive: drive_v3.Drive = this.drive;
+        const drive: google.drive_v3.Drive = this.drive;
         let pageToken: string | undefined;
         do {
             const response = await drive.files.list(this.withSharedDriveSupport({
@@ -1112,7 +1115,7 @@ export class GoogleDriveStorageProvider implements IStorageProvider {
 
     private async findFolderId(segment: string, parentId: string | null): Promise<string | null> {
         const parentClause: string = `'${parentId || this.getRootParentId()}' in parents`;
-        const drive: drive_v3.Drive = this.drive;
+        const drive: google.drive_v3.Drive = this.drive;
         let pageToken: string | undefined;
         do {
             const response = await drive.files.list(this.withSharedDriveSupport({
@@ -1189,7 +1192,7 @@ export class GoogleDriveStorageProvider implements IStorageProvider {
     async prepareSaveFile(tempPath: string, fileName: string, mimeType: string, folder?: string | null) {
         await this.ensureAuthenticated();
         const folderId = await this.ensureFolderExists(folder);
-        const drive: drive_v3.Drive = this.drive;
+        const drive: google.drive_v3.Drive = this.drive;
         const generated = await drive.files.generateIds({ count: 1, space: 'drive', type: 'files' });
         const fileId = generated.data.ids?.[0];
         if (typeof fileId !== 'string' || !fileId) throw new Error('Google Drive did not allocate an upload file ID');
@@ -1237,37 +1240,46 @@ export class GoogleDriveStorageProvider implements IStorageProvider {
         return (await this.prepareSaveFile(tempPath, fileName, mimeType, folder)).save(options?.signal, options?.onProgress);
     }
 
-    async getFileAvailability(storedPath: string): Promise<{ available: true }> {
-        await this.ensureAuthenticated();
+    private async readMetadata(drive: google.drive_v3.Drive, storedPath: string, signal?: AbortSignal) {
         try {
-            const response = await this.drive.files.get(this.withSharedDriveSupport({
-                fileId: storedPath,
-                fields: 'id,trashed',
-            }));
+            const response = await drive.files.get(this.withSharedDriveSupport({
+                fileId: storedPath, fields: 'id,trashed,size',
+            }), { signal });
             if (response.data.trashed) throw new MediaSourceMissingError('trashed');
-            return { available: true };
+            return response.data;
         } catch (error: any) {
-            if (error instanceof MediaSourceMissingError) throw error;
-            if (error?.code === 404 || error?.response?.status === 404) {
-                throw new MediaSourceMissingError('not_found');
-            }
+            if (error?.code === 404 || error?.response?.status === 404) throw new MediaSourceMissingError('not_found');
             throw error;
         }
     }
 
+    private readMedia(drive: google.drive_v3.Drive, storedPath: string, options?: StorageReadOptions) {
+        return drive.files.get(this.withSharedDriveSupport({ fileId: storedPath, alt: 'media' }), {
+            responseType: 'stream', signal: options?.signal,
+            headers: options?.range ? { Range: options.range } : undefined,
+            // Google 客户端会覆盖调用方的 Accept-Encoding，在实际发送前指定原始字节。
+            adapter: (request, send) => {
+                request.headers.set('Accept-Encoding', 'identity');
+                return send(request);
+            },
+        });
+    }
+
+    async getFileAvailability(storedPath: string): Promise<{ available: true }> {
+        await this.ensureAuthenticated();
+        await this.readMetadata(this.drive, storedPath);
+        return { available: true };
+    }
+
     async probeFileReadable(storedPath: string): Promise<{ available: true }> {
-        await this.getFileAvailability(storedPath);
-        try {
-            const response = await this.drive.files.get(
-                this.withSharedDriveSupport({ fileId: storedPath, alt: 'media' }),
-                { responseType: 'stream', headers: { Range: 'bytes=0-0' } },
-            );
-            (response.data as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
-            return { available: true };
-        } catch (error: any) {
-            console.error('[GoogleDrive] Readability probe failed:', error.message);
-            throw error; // Preserve upstream status/reason for media error classification.
+        await this.ensureAuthenticated();
+        const metadata = await this.readMetadata(this.drive, storedPath);
+        // 空文件没有可请求的第一个字节。
+        if (metadata.size !== '0') {
+            const response = await this.readMedia(this.drive, storedPath, { range: 'bytes=0-0' });
+            response.data.destroy();
         }
+        return { available: true };
     }
 
     async getFileStream(storedPath: string, options?: StorageReadOptions): Promise<NodeJS.ReadableStream> {
@@ -1281,28 +1293,14 @@ export class GoogleDriveStorageProvider implements IStorageProvider {
                     redirectUri: this.redirectUri, transporterOptions: { signal: options.signal } });
                 auth.setCredentials({ ...this.oauth2Client.credentials });
                 drive = google.drive({ version: 'v3', auth });
-                const metadata = await drive.files.get(this.withSharedDriveSupport({ fileId: storedPath, fields: 'id,trashed' }), { signal: options.signal });
-                if (metadata.data.trashed) throw new MediaSourceMissingError('trashed');
             } else {
-                await this.getFileAvailability(storedPath);
+                await this.ensureAuthenticated();
             }
-            const response = await drive.files.get(
-                this.withSharedDriveSupport({ fileId: storedPath, alt: 'media' }),
-                {
-                    responseType: 'stream',
-                    ...(options?.range ? { headers: { Range: options.range } } : {}),
-                    signal: options?.signal,
-                }
-            );
-            const stream = response.data as NodeJS.ReadableStream & {
-                upstreamStatus?: number;
-                upstreamHeaders?: Record<string, string | number | string[] | undefined>;
-            };
-            stream.upstreamStatus = response.status;
-            stream.upstreamHeaders = response.headers as Record<string, string | number | string[] | undefined>;
-            return stream;
+            await this.readMetadata(drive, storedPath, options?.signal);
+            const response = await this.readMedia(drive, storedPath, options);
+            return Object.assign(response.data, { upstreamStatus: response.status, upstreamHeaders: response.headers });
         } catch (error: any) {
-            if (options?.signal && (error?.code === 404 || error?.response?.status === 404)) throw new MediaSourceMissingError('not_found');
+            if (error?.code === 404 || error?.response?.status === 404) throw new MediaSourceMissingError('not_found');
             console.error('[GoogleDrive] Get stream failed:', error.message);
             throw error; // Preserve upstream status/reason for media error classification.
         }
