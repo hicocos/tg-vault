@@ -20,7 +20,7 @@ TG Vault 使用 GramJS/MTProto，Bot 也需要 API ID/Hash。只向 Bot 直接�
 在 **Telegram Bot 用户权限** 先填数字 user ID，多个用英文逗号分隔，不是用户名或频道 ID。然后私聊 Bot，发送 `/start` 完成认证；启用 TOTP 后按提示验证。
 
 ::: warning
-PIN 不能替代允许列表。列表为空且无已认证用户时，第一个正确输入 PIN 的用户可自动加入。先配置列表，再分享 Bot/PIN。
+请先配置允许列表，并且只在私聊中输入 PIN 和二次验证码。列表为空且没有已认证用户时，首个完成全部登录验证的用户会自动加入。
 :::
 
 `TELEGRAM_ALLOWED_USER_IDS` 环境变量非空时覆盖 Web 列表并禁止 Web 修改。Bot 的 Web 凭据优先于环境变量，新部署建议统一在 Web 管理。
