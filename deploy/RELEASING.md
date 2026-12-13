@@ -30,12 +30,12 @@
 
 | 事件 | 行为 | registry / Release 写权限 |
 | --- | --- | --- |
-| push `main` / `master` | 质量检查及两个组件的双架构 Docker 构建 | 无 |
+| push `main` / `master` | 质量检查、前后端镜像构建与双架构配对验收 | 无 |
 | pull request | 同上，不推送候选镜像 | 无 |
 | 手动 `operation=validate` | 检查所选源码 | 无 |
 | push `vX.Y.Z` | 全部门禁成功后发布稳定版本 | 候选 job 仅 packages:write；最终 job 才有 contents:write |
 | main 上手动 `operation=release` | 发布指定的现有稳定 tag | 同上 |
-| main 上手动 recover / rollback | 恢复已记录事务，或回退稳定渠道 | 与最终发布相同 |
+| main 上手动 retry-publish / recover / rollback | 用已验收产物重试发布、恢复已记录事务或回退稳定渠道 | 与最终发布相同，另需 actions:read 读取原运行记录与产物 |
 
 仅支持严格的稳定版本 `vX.Y.Z`。`v3.2.0-rc.1`、带 build metadata 的 tag、前导零等均拒绝进入稳定渠道。Fork 的 tag 不允许写入上游。
 

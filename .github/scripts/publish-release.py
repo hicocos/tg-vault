@@ -20,6 +20,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import quote
 
 
@@ -125,6 +126,21 @@ def command(argv, data=None, timeout=120):
 
 
 class GitHub:
+    @staticmethod
+    def read_after_write(read, visible):
+        # GitHub can serve a stale release list or asset immediately after a
+        # successful write. Only repeat reads, never the write itself.
+        for delay in (0, 1, 2, 4, 8):
+            if delay:
+                time.sleep(delay)
+            try:
+                value = read()
+            except NotFound:
+                value = None
+            if value is not None and visible(value):
+                return value
+        return None
+
     def api(self, path, method="GET", payload=None):
         argv = ["gh", "api", "--method", method, path,
                 "-H", "Accept: application/vnd.github+json",
@@ -205,8 +221,9 @@ class GitHub:
             except ReleaseError as exc:
                 error = exc
         # Reconcile a timeout before deciding whether the upload failed. No clobber.
-        actual = self.asset(self.release(release["id"]), name)
-        require(actual == data, f"Asset upload/read-back failed for {name}: {error or 'mismatch'}")
+        actual = self.read_after_write(lambda: self.asset(self.release(release["id"]), name),
+                                       lambda value: value == data)
+        require(actual is not None, f"Asset upload/read-back failed for {name}: {error or 'mismatch'}")
 
     def draft(self, tag, body):
         release = self.by_tag(tag)
@@ -216,47 +233,48 @@ class GitHub:
         try:
             # A release uses its pre-existing, verified tag. Internal journals
             # stay drafts and never need a tag created at a historical commit.
-            self.api(self.endpoint("releases"), "POST", {
+            created = self.api(self.endpoint("releases"), "POST", {
                 "tag_name": tag, "name": tag, "body": body, "draft": True, "prerelease": False,
             })
         except ReleaseError as exc:
             # POST may have committed even when the response was lost.
-            release = self.by_tag(tag)
-            require(release is not None and release["draft"],
+            release = self.read_after_write(lambda: self.by_tag(tag), lambda r: r["draft"])
+            require(release is not None,
                     f"Could not reconcile draft creation for {tag}; no image tags were changed: {safe_error(exc)}")
             return release
-        release = self.by_tag(tag)
-        require(release is not None and release["draft"], "Draft creation did not verify")
+        require(created["draft"] and created["tag_name"] == tag, "Unexpected draft creation response")
+        release = self.read_after_write(lambda: self.release(created["id"]),
+                                        lambda r: r["draft"] and r["tag_name"] == tag)
+        require(release is not None, f"Draft creation did not verify for {tag}")
         return release
 
     def publish(self, release_id):
         # Visibility and latest selection are submitted in the same API operation.
+        error = None
         try:
             self.api(self.endpoint(f"releases/{int(release_id)}"), "PATCH", {
                 "draft": False, "prerelease": False, "make_latest": "true",
             })
-        except ReleaseError:
-            release = self.release(release_id)
-            if release["draft"]:
-                raise
-        release = self.release(release_id)
-        require(not release["draft"] and not release["prerelease"], "Release is not published")
-        latest = self.latest()
-        require(latest is not None and latest["id"] == release_id,
+        except ReleaseError as exc:
+            error = exc
+        release = self.read_after_write(lambda: self.release(release_id),
+                                        lambda r: not r["draft"] and not r["prerelease"])
+        require(release is not None, f"Release is not published: {error or 'read-back failed'}")
+        latest = self.read_after_write(self.latest, lambda r: r["id"] == release_id)
+        require(latest is not None,
                 "Release is published but latest selector is not verified; do not undo it blindly")
 
     def select_latest(self, release_id):
         release = self.release(release_id)
         require(not release["draft"] and not release["prerelease"],
                 "Latest target must be a published stable release")
+        error = None
         try:
             self.api(self.endpoint(f"releases/{int(release_id)}"), "PATCH", {"make_latest": "true"})
-        except ReleaseError:
-            actual = self.latest()
-            if actual is None or actual["id"] != release_id:
-                raise
-        actual = self.latest()
-        require(actual is not None and actual["id"] == release_id, "Latest selector read-back failed")
+        except ReleaseError as exc:
+            error = exc
+        actual = self.read_after_write(self.latest, lambda r: r["id"] == release_id)
+        require(actual is not None, f"Latest selector read-back failed: {error or 'mismatch'}")
 
 
 class Registry:
