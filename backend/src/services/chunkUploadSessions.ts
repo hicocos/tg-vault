@@ -47,9 +47,28 @@ export interface ChunkUploadChunk {
     createdAt: Date;
 }
 
-export type ChunkRecordResult =
-    | { status: 'recorded' | 'duplicate' | 'conflict'; chunk: ChunkUploadChunk }
-    | { status: 'rejected' };
+interface ChunkWriteInput {
+    uploadId: string;
+    ownerId: string;
+    index: number;
+    expectedSize: number;
+    expectedSha256: string;
+    finalPath: string;
+    input: Readable;
+    maxChunkBytes: number;
+}
+
+interface ChunkWriteState {
+    writable: boolean;
+    totalChunks: number;
+    totalSize: number;
+    receivedBytes: number;
+    chunk: ChunkUploadChunk | null;
+}
+
+type AcceptedChunk = { status: 'recorded' | 'duplicate'; chunk: ChunkUploadChunk; receivedBytes: number };
+export type ChunkRecordResult = AcceptedChunk | { status: 'conflict' } | { status: 'rejected' };
+type ChunkWriteResult = AcceptedChunk & { totalSize: number };
 
 export interface ChunkUploadCompletionClaim {
     session: ChunkUploadSession;
@@ -64,13 +83,13 @@ export interface ChunkUploadSessionRepository {
     getReservedBytes(): Promise<number>;
     getSession(uploadId: string, ownerId: string): Promise<ChunkUploadSession | null>;
     listSessions?(ownerId: string): Promise<ChunkUploadSession[]>;
-    getChunk(uploadId: string, ownerId: string, index: number): Promise<ChunkUploadChunk | null>;
+    getChunkWriteState(uploadId: string, ownerId: string, index: number): Promise<ChunkWriteState | null>;
     listChunks(uploadId: string, ownerId: string): Promise<ChunkUploadChunk[]>;
     recordChunk(uploadId: string, ownerId: string, chunk: ChunkUploadChunk): Promise<ChunkRecordResult>;
     claimCompletion(uploadId: string, ownerId: string, token: string, expiresAt: Date): Promise<ChunkUploadCompletionClaim | null>;
     renewCompletion(uploadId: string, ownerId: string, token: string, expiresAt: Date): Promise<boolean>;
     completeWithReconciliation(uploadId: string, ownerId: string, token: string, fileId: string, operationId: string): Promise<boolean>;
-    markCompletionFailed(uploadId: string, ownerId: string, token: string, error: string): Promise<boolean>;
+    markCompletionFailed(uploadId: string, ownerId: string, token: string, error: string, invalidChunkIndex?: number): Promise<boolean>;
     reopenFailed(uploadId: string, ownerId: string): Promise<boolean>;
     markCompleted(uploadId: string, ownerId: string, token: string, fileId: string): Promise<boolean>;
     cancel(uploadId: string, ownerId: string): Promise<ChunkCancelResult>;
@@ -87,6 +106,13 @@ export class ChunkUploadProtocolError extends Error {
     constructor(name: string, message: string) {
         super(message);
         this.name = name;
+    }
+}
+
+class StoredChunkError extends ChunkUploadProtocolError {
+    constructor(readonly chunk: ChunkUploadChunk, kind: 'size' | 'hash') {
+        super(kind === 'size' ? 'ChunkSizeMismatchError' : 'ChunkHashMismatchError',
+            `分块 ${chunk.index} ${kind === 'size' ? '大小' : '哈希'}无效`);
     }
 }
 
@@ -134,25 +160,30 @@ export async function writeChunkAtomically(input: {
     }
 }
 
-export async function verifyChunkIntegrity(chunk: ChunkUploadChunk, expectedDirectory: string, maxChunkBytes: number): Promise<string> {
+// 只向临时文件写入已参与校验的字节。调用方必须等所有分块校验结束后再发布。
+export async function* readVerifiedChunk(chunk: ChunkUploadChunk, expectedDirectory: string, maxChunkBytes: number): AsyncGenerator<Buffer> {
     const chunkPath = path.resolve(chunk.path);
     const directory = path.resolve(expectedDirectory);
     if (path.dirname(chunkPath) !== directory) throw new ChunkUploadProtocolError('ChunkPathError', `分块 ${chunk.index} 路径无效`);
-    const stat = await fsPromises.stat(chunkPath);
-    if (stat.size !== chunk.size || stat.size < 1 || stat.size > maxChunkBytes) {
-        throw new ChunkUploadProtocolError('ChunkSizeMismatchError', `分块 ${chunk.index} 大小无效`);
-    }
     const hash = crypto.createHash('sha256');
-    await pipeline(fs.createReadStream(chunkPath), new (await import('node:stream')).Writable({
-        write(buffer: Buffer, _encoding, callback) {
+    let bytes = 0;
+    try {
+        const stat = await fsPromises.lstat(chunkPath);
+        if (!stat.isFile() || stat.size !== chunk.size || stat.size < 1 || stat.size > maxChunkBytes) {
+            throw new StoredChunkError(chunk, 'size');
+        }
+        for await (const buffer of fs.createReadStream(chunkPath)) {
+            bytes += buffer.length;
+            if (bytes > chunk.size) throw new StoredChunkError(chunk, 'size');
             hash.update(buffer);
-            callback();
-        },
-    }));
-    if (hash.digest('hex') !== chunk.sha256) {
-        throw new ChunkUploadProtocolError('ChunkHashMismatchError', `分块 ${chunk.index} 哈希无效`);
+            yield buffer;
+        }
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new StoredChunkError(chunk, 'size');
+        throw error;
     }
-    return chunkPath;
+    if (bytes !== chunk.size) throw new StoredChunkError(chunk, 'size');
+    if (hash.digest('hex') !== chunk.sha256) throw new StoredChunkError(chunk, 'hash');
 }
 
 export class ChunkUploadSessionStore {
@@ -187,16 +218,7 @@ export class ChunkUploadSessionStore {
         }
     }
 
-    async writeChunk(input: {
-        uploadId: string;
-        ownerId: string;
-        index: number;
-        expectedSize: number;
-        expectedSha256: string;
-        finalPath: string;
-        input: Readable;
-        maxChunkBytes: number;
-    }): Promise<ChunkRecordResult> {
+    async writeChunk(input: ChunkWriteInput): Promise<ChunkWriteResult> {
         const lockKey = `${input.uploadId}:${input.index}`;
         const previous = this.chunkWriteLocks.get(lockKey) || Promise.resolve();
         let release!: () => void;
@@ -211,23 +233,16 @@ export class ChunkUploadSessionStore {
         }
     }
 
-    private async writeChunkUnlocked(input: {
-        uploadId: string;
-        ownerId: string;
-        index: number;
-        expectedSize: number;
-        expectedSha256: string;
-        finalPath: string;
-        input: Readable;
-        maxChunkBytes: number;
-    }): Promise<ChunkRecordResult> {
-        const existing = await this.repository.getSession(input.uploadId, input.ownerId);
-        if (!existing || existing.status !== 'open') throw new ChunkUploadProtocolError('ChunkSessionStateError', '上传会话不可写');
-        const known = await this.repository.getChunk(input.uploadId, input.ownerId, input.index);
+    private async writeChunkUnlocked(input: ChunkWriteInput): Promise<ChunkWriteResult> {
+        const state = await this.repository.getChunkWriteState(input.uploadId, input.ownerId, input.index);
+        if (!state) throw new ChunkUploadProtocolError('ChunkNotFoundError', '上传会话不存在');
+        if (input.index >= state.totalChunks) throw new ChunkUploadProtocolError('ChunkIndexError', '分块索引超出范围');
+        if (!state.writable) throw new ChunkUploadProtocolError('ChunkSessionStateError', '上传会话不可写');
+        const known = state.chunk;
         if (known) {
             input.input.resume();
             if (known.size === input.expectedSize && known.sha256 === input.expectedSha256.toLowerCase()) {
-                return { status: 'duplicate', chunk: known };
+                return { status: 'duplicate', chunk: known, receivedBytes: state.receivedBytes, totalSize: state.totalSize };
             }
             throw new ChunkUploadProtocolError('ChunkConflictError', '同一分块索引的大小或哈希冲突');
         }
@@ -240,16 +255,15 @@ export class ChunkUploadSessionStore {
             maxChunkBytes: input.maxChunkBytes,
         });
         candidate.index = input.index;
+        let recorded = false;
         try {
             const result = await this.repository.recordChunk(input.uploadId, input.ownerId, candidate);
-            if (result.status === 'recorded') return result;
-            await fsPromises.rm(candidate.path, { force: true }).catch(() => undefined);
-            if (result.status === 'duplicate') return result;
             if (result.status === 'conflict') throw new ChunkUploadProtocolError('ChunkConflictError', '同一分块索引的大小或哈希冲突');
-            throw new ChunkUploadProtocolError('ChunkSessionStateError', '上传会话不可写');
-        } catch (error) {
-            await fsPromises.rm(candidate.path, { force: true }).catch(() => undefined);
-            throw error;
+            if (result.status === 'rejected') throw new ChunkUploadProtocolError('ChunkSessionStateError', '上传会话不可写');
+            recorded = result.status === 'recorded';
+            return { ...result, totalSize: state.totalSize };
+        } finally {
+            if (!recorded) await fsPromises.rm(candidate.path, { force: true }).catch(() => undefined);
         }
     }
 
@@ -273,8 +287,15 @@ export class ChunkUploadSessionStore {
         return this.repository.renewCompletion(uploadId, ownerId, token, expiresAt);
     }
 
-    failCompletion(uploadId: string, ownerId: string, token: string, error: string): Promise<boolean> {
-        return this.repository.markCompletionFailed(uploadId, ownerId, token, error);
+    async failCompletion(uploadId: string, ownerId: string, token: string, error: unknown): Promise<boolean> {
+        const invalid = error instanceof StoredChunkError ? error.chunk : undefined;
+        const updated = await this.repository.markCompletionFailed(
+            uploadId, ownerId, token, error instanceof Error ? error.message : String(error), invalid?.index,
+        );
+        if (updated && invalid) {
+            await fsPromises.rm(invalid.path, { force: true }).catch(err => console.error('清理损坏分块失败:', err));
+        }
+        return updated;
     }
 
     retryFailed(uploadId: string, ownerId: string): Promise<boolean> {
@@ -404,14 +425,23 @@ export class PostgresChunkUploadSessionRepository implements ChunkUploadSessionR
         return result.rows.map(mapSession);
     }
 
-    async getChunk(uploadId: string, ownerId: string, index: number): Promise<ChunkUploadChunk | null> {
+    async getChunkWriteState(uploadId: string, ownerId: string, index: number): Promise<ChunkWriteState | null> {
         const result = await this.pool.query(
-            `SELECT c.* FROM chunk_upload_chunks c
-             JOIN chunk_upload_sessions s ON s.upload_id = c.upload_id
-             WHERE c.upload_id = $1 AND s.owner_id = $2 AND c.chunk_index = $3`,
+            `SELECT s.total_size, s.total_chunks, s.received_bytes,
+                    (s.status = 'open' AND s.expires_at > NOW()) AS writable, c.*
+             FROM chunk_upload_sessions s
+             LEFT JOIN chunk_upload_chunks c ON c.upload_id = s.upload_id AND c.chunk_index = $3
+             WHERE s.upload_id = $1 AND s.owner_id = $2`,
             [uploadId, ownerId, index],
         );
-        return result.rows[0] ? mapChunk(result.rows[0]) : null;
+        const row = result.rows[0];
+        return row ? {
+            writable: row.writable,
+            totalSize: Number(row.total_size),
+            totalChunks: Number(row.total_chunks),
+            receivedBytes: Number(row.received_bytes),
+            chunk: row.chunk_index === null ? null : mapChunk(row),
+        } : null;
     }
 
     async listChunks(uploadId: string, ownerId: string): Promise<ChunkUploadChunk[]> {
@@ -429,7 +459,7 @@ export class PostgresChunkUploadSessionRepository implements ChunkUploadSessionR
         try {
             await client.query('BEGIN');
             const locked = await client.query(
-                `SELECT total_size FROM chunk_upload_sessions
+                `SELECT received_bytes FROM chunk_upload_sessions
                  WHERE upload_id = $1 AND owner_id = $2 AND status = 'open' AND expires_at > NOW() FOR UPDATE`,
                 [uploadId, ownerId],
             );
@@ -449,17 +479,18 @@ export class PostgresChunkUploadSessionRepository implements ChunkUploadSessionR
                 await client.query('ROLLBACK');
                 const current = mapChunk(currentResult.rows[0]);
                 return current.size === chunk.size && current.sha256 === chunk.sha256
-                    ? { status: 'duplicate', chunk: current }
-                    : { status: 'conflict', chunk: current };
+                    ? { status: 'duplicate', chunk: current, receivedBytes: Number(locked.rows[0].received_bytes) }
+                    : { status: 'conflict' };
             }
             const updated = await client.query(
                 `UPDATE chunk_upload_sessions SET received_bytes = received_bytes + $3, updated_at = NOW()
-                 WHERE upload_id = $1 AND owner_id = $2 AND status = 'open' AND received_bytes + $3 <= total_size`,
+                 WHERE upload_id = $1 AND owner_id = $2 AND status = 'open' AND received_bytes + $3 <= total_size
+                 RETURNING received_bytes`,
                 [uploadId, ownerId, chunk.size],
             );
             if (updated.rowCount !== 1) throw new ChunkUploadProtocolError('ChunkBudgetError', '分块累计大小超过声明总大小');
             await client.query('COMMIT');
-            return { status: 'recorded', chunk };
+            return { status: 'recorded', chunk, receivedBytes: Number(updated.rows[0].received_bytes) };
         } catch (error) {
             await client.query('ROLLBACK').catch(() => undefined);
             throw error;
@@ -509,11 +540,23 @@ export class PostgresChunkUploadSessionRepository implements ChunkUploadSessionR
         return result.rowCount === 1;
     }
 
-    async markCompletionFailed(uploadId: string, ownerId: string, token: string, error: string): Promise<boolean> {
+    async markCompletionFailed(uploadId: string, ownerId: string, token: string, error: string, invalidChunkIndex?: number): Promise<boolean> {
+        // 仅当前完成请求可以撤销损坏的分块。会话进度和可续传列表必须同时更新。
         const result = await this.pool.query(
-            `UPDATE chunk_upload_sessions SET status = 'failed', completion_token = NULL, completion_expires_at = NULL, last_error = $4, updated_at = NOW()
-             WHERE upload_id = $1 AND owner_id = $2 AND status = 'completing' AND completion_token = $3`,
-            [uploadId, ownerId, token, error.slice(0, 2000)],
+            `WITH claimed AS (
+                 SELECT upload_id FROM chunk_upload_sessions
+                 WHERE upload_id = $1 AND owner_id = $2 AND status = 'completing' AND completion_token = $3
+                 FOR UPDATE
+             ), removed AS (
+                 DELETE FROM chunk_upload_chunks c USING claimed
+                 WHERE c.upload_id = claimed.upload_id AND c.chunk_index = $5::integer
+                 RETURNING c.size
+             )
+             UPDATE chunk_upload_sessions
+             SET status = 'failed', completion_token = NULL, completion_expires_at = NULL, last_error = $4,
+                 received_bytes = received_bytes - COALESCE((SELECT size FROM removed), 0), updated_at = NOW()
+             WHERE upload_id IN (SELECT upload_id FROM claimed)`,
+            [uploadId, ownerId, token, error.slice(0, 2000), invalidChunkIndex],
         );
         return result.rowCount === 1;
     }

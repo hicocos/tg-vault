@@ -21,14 +21,16 @@ function int(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
 }
 
 export function buildUploadCapabilities(env: NodeJS.ProcessEnv = process.env): UploadCapabilities {
+    const chunkBytes = int(env, 'MAX_UPLOAD_CHUNK_MB', 32) * MIB;
+    const maxChunks = int(env, 'MAX_TOTAL_CHUNKS', 50_000);
     return {
         acceptsAnyFile: true,
         simpleUploadThresholdBytes: SIMPLE_UPLOAD_THRESHOLD_BYTES,
         simpleUploadMaxBytes: SIMPLE_UPLOAD_MAX_BYTES,
-        chunkBytes: int(env, 'MAX_UPLOAD_CHUNK_MB', 32) * MIB,
-        maxChunkUploadBytes: int(env, 'MAX_CHUNK_UPLOAD_GB', 20) * GIB,
+        chunkBytes,
+        maxChunkUploadBytes: Math.min(int(env, 'MAX_CHUNK_UPLOAD_GB', 20) * GIB, chunkBytes * maxChunks),
         globalSessionBudgetBytes: int(env, 'CHUNK_GLOBAL_BUDGET_GB', 40) * GIB,
-        maxChunks: int(env, 'MAX_TOTAL_CHUNKS', 50_000),
+        maxChunks,
         sessionTtlMs: int(env, 'CHUNK_SESSION_TTL_MS', 86_400_000),
     };
 }

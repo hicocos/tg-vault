@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'node:crypto';
+import { validate as isUuid } from 'uuid';
 import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
@@ -13,7 +14,8 @@ import { assertStorageTargetWritable, isStorageCooldownError, sendStorageCooldow
 
 import { getSignedUrl } from '../middleware/signedUrl.js';
 import { reserveStoredName, type StoredNameReservation } from '../utils/fileUtils.js';
-import { getFileType } from '../utils/fileMetadata.js';
+import { getFileType, uploadFilenameError } from '../utils/fileMetadata.js';
+import { buildUploadCapabilities } from '../utils/uploadCapabilities.js';
 import { buildStorageFolderWithRules, getStoragePathRules } from '../utils/storagePath.js';
 import { findDuplicateFile, getDuplicateMode } from '../utils/duplicatePolicy.js';
 import { acquireStorageAccountOperationLease, type StorageAccountOperationLease } from '../services/storageAccountOperation.js';
@@ -29,7 +31,7 @@ import {
     ChunkUploadProtocolError,
     ChunkUploadSessionStore,
     PostgresChunkUploadSessionRepository,
-    verifyChunkIntegrity,
+    readVerifiedChunk,
     type ChunkUploadSession,
 } from '../services/chunkUploadSessions.js';
 import { normalizeFolderPath } from '../utils/folderPath.js';
@@ -40,12 +42,11 @@ const checkDiskSpace = (checkDiskSpaceModule as any).default || checkDiskSpaceMo
 const UPLOAD_DIR = process.env.UPLOAD_DIR || './data/uploads';
 const THUMBNAIL_DIR = process.env.THUMBNAIL_DIR || './data/thumbnails';
 const CHUNK_DIR = process.env.CHUNK_DIR || './data/chunks';
-const MAX_CHUNK_BYTES = Math.max(1024 * 1024, (parseInt(process.env.MAX_UPLOAD_CHUNK_MB || '32', 10) || 32) * 1024 * 1024);
-const MAX_TOTAL_BYTES = Math.max(MAX_CHUNK_BYTES, (parseInt(process.env.MAX_CHUNK_UPLOAD_GB || '20', 10) || 20) * 1024 ** 3);
-const GLOBAL_BUDGET_BYTES = Math.max(MAX_TOTAL_BYTES, (parseInt(process.env.CHUNK_GLOBAL_BUDGET_GB || '40', 10) || 40) * 1024 ** 3);
+const {
+    chunkBytes: MAX_CHUNK_BYTES, maxChunkUploadBytes: MAX_TOTAL_BYTES, maxChunks: MAX_TOTAL_CHUNKS,
+    globalSessionBudgetBytes: GLOBAL_BUDGET_BYTES, sessionTtlMs: SESSION_TTL_MS,
+} = buildUploadCapabilities();
 const DISK_RESERVE_BYTES = Math.max(1024 ** 3, (parseInt(process.env.CHUNK_DISK_RESERVE_GB || '8', 10) || 8) * 1024 ** 3);
-const MAX_TOTAL_CHUNKS = Math.max(1, parseInt(process.env.MAX_TOTAL_CHUNKS || '50000', 10) || 50000);
-const SESSION_TTL_MS = Math.max(60 * 60 * 1000, parseInt(process.env.CHUNK_SESSION_TTL_MS || String(24 * 60 * 60 * 1000), 10));
 const COMPLETION_LEASE_MS = Math.max(60_000, parseInt(process.env.CHUNK_COMPLETION_LEASE_MS || String(30 * 60 * 1000), 10));
 
 [UPLOAD_DIR, THUMBNAIL_DIR, CHUNK_DIR].forEach(dir => fs.mkdirSync(dir, { recursive: true }));
@@ -84,10 +85,18 @@ completionRecoveryTimer.unref?.();
 router.use(rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 300,
+    // 正常写入受会话分块数和容量预算约束。控制请求、重复分块和失败请求仍计入限流。
+    skipSuccessfulRequests: true,
+    requestWasSuccessful: (_req, res) => res.locals.recordedChunk === true,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: '分块上传请求过于频繁，请稍后再试' },
 }));
+
+router.param('uploadId', (_req, res, next, value) => {
+    if (!isUuid(value)) return res.status(400).json({ error: '上传会话 ID 无效' });
+    next();
+});
 
 function ownerId(req: Request): string {
     const token = getAuthToken(req);
@@ -106,7 +115,7 @@ function safeChunkPath(uploadId: string, chunkIndex: number): string {
 
 function sendProtocolError(res: Response, error: unknown): Response {
     if (error instanceof ChunkUploadProtocolError) {
-        const status = error.name === 'ChunkOwnerError' ? 401
+        const status = error.name === 'ChunkNotFoundError' ? 404 : error.name === 'ChunkOwnerError' ? 401
             : /TooLarge|TotalSize/.test(error.name) ? 413
                 : error.name === 'ChunkDiskReserveError' ? 507
                     : error.name === 'ChunkBudgetError' ? 429
@@ -127,12 +136,14 @@ router.post('/init', async (req: Request, res: Response) => {
         if (typeof filename !== 'string' || !filename.trim() || typeof mimeType !== 'string') {
             return res.status(400).json({ error: '缺少必要参数' });
         }
+        const nameError = uploadFilenameError(filename);
+        if (nameError) return res.status(400).json({ error: nameError });
         if (!Number.isSafeInteger(chunks) || chunks < 1 || chunks > MAX_TOTAL_CHUNKS || !Number.isSafeInteger(bytes) || bytes < 1) {
             return res.status(400).json({ error: '上传参数无效' });
         }
         let normalizedFolder: string | null = null;
         try {
-            normalizedFolder = typeof folder === 'string' && folder ? normalizeFolderPath(folder) : null;
+            normalizedFolder = folder == null || folder === '' ? null : normalizeFolderPath(folder);
         } catch (error) {
             return res.status(400).json({ error: error instanceof Error ? error.message : '文件夹路径无效' });
         }
@@ -162,7 +173,7 @@ router.post('/init', async (req: Request, res: Response) => {
         const session: ChunkUploadSession = {
             uploadId: crypto.randomUUID(),
             ownerId: ownerId(req),
-            filename: filename.slice(0, 255),
+            filename,
             mimeType: mimeType.slice(0, 100),
             folder: normalizedFolder,
             totalSize: bytes,
@@ -212,17 +223,14 @@ router.post('/chunk', async (req: Request, res: Response) => {
         const chunkIndex = Number(req.headers['x-chunk-index']);
         const expectedSize = Number(req.headers['x-chunk-size'] ?? req.headers['content-length']);
         const expectedSha256 = String(req.headers['x-chunk-sha256'] || '').toLowerCase();
-        if (!/^[0-9a-f-]{36}$/.test(uploadId) || !Number.isSafeInteger(chunkIndex) || chunkIndex < 0 ||
+        if (!isUuid(uploadId) || !Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= MAX_TOTAL_CHUNKS ||
             !Number.isSafeInteger(expectedSize) || expectedSize < 1 || expectedSize > MAX_CHUNK_BYTES || !/^[0-9a-f]{64}$/.test(expectedSha256)) {
             req.resume();
             return res.status(400).json({ error: '分块索引、大小或 SHA-256 无效' });
         }
-        const session = await chunkStore.status(uploadId, ownerId(req));
-        if (!session) { req.resume(); return res.status(404).json({ error: '上传会话不存在' }); }
-        if (chunkIndex >= session.totalChunks) { req.resume(); return res.status(400).json({ error: '分块索引超出范围' }); }
         const result = await chunkStore.writeChunk({
             uploadId,
-            ownerId: session.ownerId,
+            ownerId: ownerId(req),
             index: chunkIndex,
             expectedSize,
             expectedSha256,
@@ -230,39 +238,38 @@ router.post('/chunk', async (req: Request, res: Response) => {
             input: req,
             maxChunkBytes: MAX_CHUNK_BYTES,
         });
-        const updated = await chunkStore.status(uploadId, session.ownerId);
+        res.locals.recordedChunk = result.status === 'recorded';
         res.json({
             success: true,
             chunkIndex,
             duplicate: result.status === 'duplicate',
-            receivedBytes: updated?.receivedBytes || 0,
-            totalSize: session.totalSize,
-            progress: Math.round(((updated?.receivedBytes || 0) / session.totalSize) * 100),
+            receivedBytes: result.receivedBytes,
+            totalSize: result.totalSize,
+            progress: Math.round(result.receivedBytes / result.totalSize * 100),
         });
     } catch (error) {
+        req.resume();
         sendProtocolError(res, error);
     }
 });
 
 async function mergeChunks(uploadId: string, chunks: Awaited<ReturnType<typeof chunkStore.chunks>>, targetPath: string, expectedBytes: number): Promise<void> {
+    if (chunks.length === 0) throw new Error('分块不完整');
     const temporary = `${targetPath}.${crypto.randomUUID()}.part`;
+    const expectedDirectory = path.dirname(safeChunkPath(uploadId, 0));
     await fsPromises.mkdir(path.dirname(targetPath), { recursive: true });
-    const output = fs.createWriteStream(temporary, { flags: 'wx' });
-    try {
-        if (chunks.length === 0) throw new Error('分块不完整');
-        for (let index = 0; index < chunks.length; index++) {
-            const chunk = chunks[index];
-            const expectedDirectory = path.dirname(path.resolve(safeChunkPath(uploadId, index)));
+    async function* contents() {
+        for (const [index, chunk] of chunks.entries()) {
             if (chunk.index !== index) throw new Error(`分块 ${index} 元数据无效`);
-            const verifiedPath = await verifyChunkIntegrity(chunk, expectedDirectory, MAX_CHUNK_BYTES);
-            await pipeline(fs.createReadStream(verifiedPath), output, { end: false });
+            yield* readVerifiedChunk(chunk, expectedDirectory, MAX_CHUNK_BYTES);
         }
-        await new Promise<void>((resolve, reject) => { output.end(resolve); output.on('error', reject); });
+    }
+    try {
+        await pipeline(contents(), fs.createWriteStream(temporary, { flags: 'wx' }));
         const stat = await fsPromises.stat(temporary);
         if (stat.size !== expectedBytes) throw new Error('合并后文件大小与声明大小不一致');
         await fsPromises.rename(temporary, targetPath);
     } catch (error) {
-        output.destroy();
         await fsPromises.rm(temporary, { force: true }).catch(() => undefined);
         throw error;
     }
@@ -270,6 +277,7 @@ async function mergeChunks(uploadId: string, chunks: Awaited<ReturnType<typeof c
 
 router.post('/complete', async (req: Request, res: Response) => {
     const uploadId = String(req.body?.uploadId || '');
+    if (!isUuid(uploadId)) return res.status(400).json({ error: '上传会话 ID 无效' });
     let owner = '';
     let token = '';
     let tempMergedPath = '';
@@ -293,8 +301,8 @@ router.post('/complete', async (req: Request, res: Response) => {
                     name: file.name,
                     type: file.type,
                     size: file.size,
-                    thumbnailUrl: file.thumbnail_path ? getSignedUrl(file.id, 'thumbnail') : undefined,
-                    previewUrl: getSignedUrl(file.id, 'preview'),
+                    thumbnailUrl: file.thumbnail_path ? getSignedUrl(file.id, 'thumbnail', undefined, current.targetAccountId ?? 'local') : undefined,
+                    previewUrl: getSignedUrl(file.id, 'preview', undefined, current.targetAccountId ?? 'local'),
                     date: file.created_at,
                     source: file.source,
                     folder: file.folder,
@@ -436,7 +444,7 @@ router.post('/complete', async (req: Request, res: Response) => {
                 type: file.type,
                 size: file.size,
                 derivativeStatus,
-                previewUrl: getSignedUrl(file.id, 'preview'),
+                previewUrl: getSignedUrl(file.id, 'preview', undefined, session.targetAccountId ?? 'local'),
                 date: file.created_at,
                 source: target.provider.name,
                 folder: storageFolder,
@@ -445,7 +453,10 @@ router.post('/complete', async (req: Request, res: Response) => {
             },
         });
     } catch (error) {
-        if (uploadId && owner && token) await chunkStore.failCompletion(uploadId, owner, token, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+        if (uploadId && owner && token) {
+            await chunkStore.failCompletion(uploadId, owner, token, error)
+                .catch(err => console.error('记录分块完成失败状态出错:', err));
+        }
         if (tempMergedPath) await fsPromises.rm(tempMergedPath, { force: true }).catch(() => undefined);
         if (isStorageCooldownError(error)) return sendStorageCooldownHttpError(res, error);
         sendProtocolError(res, error);
@@ -463,6 +474,33 @@ router.post('/:uploadId/retry', async (req: Request<{ uploadId: string }>, res: 
     } catch (error) { sendProtocolError(res, error); }
 });
 
+function sessionSummary(session: ChunkUploadSession) {
+    return {
+        uploadId: session.uploadId,
+        filename: session.filename,
+        mimeType: session.mimeType,
+        folder: session.folder,
+        status: session.status,
+        totalChunks: session.totalChunks,
+        receivedBytes: session.receivedBytes,
+        totalSize: session.totalSize,
+        progress: Math.round((session.receivedBytes / session.totalSize) * 100),
+        maxChunkBytes: MAX_CHUNK_BYTES,
+        targetProvider: session.targetProvider,
+        targetAccountId: session.targetAccountId,
+        expiresAt: session.expiresAt,
+        error: session.lastError,
+    };
+}
+
+async function chunkIdentities(session: ChunkUploadSession) {
+    const chunks = await chunkStore.chunks(session.uploadId, session.ownerId);
+    return {
+        uploadedChunks: chunks.map(chunk => chunk.index),
+        uploadedChunkHashes: Object.fromEntries(chunks.map(chunk => [chunk.index, chunk.sha256])),
+    };
+}
+
 router.get('/sessions', async (req: Request, res: Response) => {
     try {
         const sessions = await chunkStore.list(ownerId(req));
@@ -471,28 +509,12 @@ router.get('/sessions', async (req: Request, res: Response) => {
             ? await query('SELECT id, name FROM storage_accounts WHERE id = ANY($1::uuid[])', [accountIds])
             : { rows: [] as Array<{ id: string; name: string }> };
         const accountNames = new Map(accountRows.rows.map(row => [String(row.id), String(row.name)]));
-        const payload = await Promise.all(sessions.map(async session => {
-            const chunks = await chunkStore.chunks(session.uploadId, session.ownerId);
-            return {
-                uploadId: session.uploadId,
-                filename: session.filename,
-                mimeType: session.mimeType,
-                folder: session.folder,
-                status: session.status,
-                totalChunks: session.totalChunks,
-                uploadedChunks: chunks.map(chunk => chunk.index),
-                uploadedChunkHashes: Object.fromEntries(chunks.map(chunk => [chunk.index, chunk.sha256])),
-                receivedBytes: session.receivedBytes,
-                totalSize: session.totalSize,
-                progress: Math.round((session.receivedBytes / session.totalSize) * 100),
-                maxChunkBytes: MAX_CHUNK_BYTES,
-                targetProvider: session.targetProvider,
-                targetAccountId: session.targetAccountId,
-                targetAccountName: session.targetAccountId ? accountNames.get(session.targetAccountId) || null : '服务器本地目录',
-                expiresAt: session.expiresAt,
-                error: session.lastError,
-            };
-        }));
+        // 页面启动只展示进度。旧客户端仍可获取完整列表，续传按 ID 单独获取哈希。
+        const payload = await Promise.all(sessions.map(async session => ({
+            ...sessionSummary(session),
+            targetAccountName: session.targetAccountId ? accountNames.get(session.targetAccountId) || null : '服务器本地目录',
+            ...(req.query.view === 'summary' ? {} : await chunkIdentities(session)),
+        })));
         res.json({ sessions: payload });
     } catch (error) {
         sendProtocolError(res, error);
@@ -512,20 +534,11 @@ router.get('/:uploadId/status', async (req: Request<{ uploadId: string }>, res: 
     try {
         const session = await chunkStore.status(req.params.uploadId, ownerId(req));
         if (!session) return res.status(404).json({ error: '上传会话不存在' });
-        const chunks = await chunkStore.chunks(session.uploadId, session.ownerId);
         res.json({
-            uploadId: session.uploadId,
-            filename: session.filename,
-            status: session.status,
-            totalChunks: session.totalChunks,
-            uploadedChunks: chunks.map(chunk => chunk.index),
-            uploadedChunkHashes: Object.fromEntries(chunks.map(chunk => [chunk.index, chunk.sha256])),
-            receivedBytes: session.receivedBytes,
-            totalSize: session.totalSize,
-            progress: Math.round((session.receivedBytes / session.totalSize) * 100),
-            expiresAt: session.expiresAt,
+            ...sessionSummary(session),
+            ...await chunkIdentities(session),
+            expired: session.expiresAt.getTime() <= Date.now(),
             completedFileId: session.completedFileId,
-            error: session.lastError,
         });
     } catch (error) { sendProtocolError(res, error); }
 });

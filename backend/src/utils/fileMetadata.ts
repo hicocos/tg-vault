@@ -1,5 +1,13 @@
 export type FileType = 'image' | 'video' | 'audio' | 'document' | 'other';
 
+// 保留原始文件名（含连续空格和百分号），避免把文件保存成隐藏的目录占位符。
+export function uploadFilenameError(name: string): string | null {
+    if (name.trim() === '.folder') return '.folder 是目录保留名称';
+    if (!name.trim() || name === '.' || name === '..' || /[\\/\x00-\x1f\x7f]/.test(name)) return '上传文件名无效';
+    if (Array.from(name).length > 255) return '文件名不能超过 255 个字符';
+    return null;
+}
+
 export function getFileType(mimeType: string | null | undefined): FileType {
     const normalized = mimeType?.toLowerCase() || '';
     if (normalized.startsWith('image/')) return 'image';

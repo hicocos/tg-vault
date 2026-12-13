@@ -65,7 +65,7 @@ export const validateApiKey = async (req: Request, res: Response, next: NextFunc
         req.apiKeyInfo = {
             id: keyInfo.id,
             name: keyInfo.name,
-            permissions: keyInfo.permissions || ['upload'],
+            permissions: Array.isArray(keyInfo.permissions) ? keyInfo.permissions : [],
         };
 
         next();
