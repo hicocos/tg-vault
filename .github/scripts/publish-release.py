@@ -208,21 +208,22 @@ class GitHub:
         actual = self.asset(self.release(release["id"]), name)
         require(actual == data, f"Asset upload/read-back failed for {name}: {error or 'mismatch'}")
 
-    def draft(self, tag, revision, body):
+    def draft(self, tag, body):
         release = self.by_tag(tag)
         if release:
             require(release["draft"], f"{tag} is already published")
             return release
         try:
+            # A release uses its pre-existing, verified tag. Internal journals
+            # stay drafts and never need a tag created at a historical commit.
             self.api(self.endpoint("releases"), "POST", {
-                "tag_name": tag, "target_commitish": revision, "name": tag,
-                "body": body, "draft": True, "prerelease": False, "make_latest": "false",
+                "tag_name": tag, "name": tag, "body": body, "draft": True, "prerelease": False,
             })
-        except ReleaseError:
+        except ReleaseError as exc:
             # POST may have committed even when the response was lost.
             release = self.by_tag(tag)
             require(release is not None and release["draft"],
-                    f"Could not reconcile draft creation for {tag}; no image tags were changed")
+                    f"Could not reconcile draft creation for {tag}; no image tags were changed: {safe_error(exc)}")
             return release
         release = self.by_tag(tag)
         require(release is not None and release["draft"], "Draft creation did not verify")
@@ -555,7 +556,9 @@ class Publisher:
                     f"Invalid CycloneDX SBOM: {name}")
             assets[name] = data
         notes = release_notes(manifest["tag"], manifest["revision"])
-        target = self.gh.draft(manifest["tag"], manifest["revision"], notes)
+        target = self.gh.draft(manifest["tag"], notes)
+        require((target["body"] or "").replace("\r\n", "\n").strip() == notes,
+                "Existing draft does not match the tagged changelog")
         old_manifest = self.gh.asset(target, MANIFEST_NAME)
         if old_manifest is not None:
             previous = validate_manifest(json.loads(old_manifest))
@@ -564,7 +567,7 @@ class Publisher:
         self.gh.upload(target, MANIFEST_NAME, old_manifest or canonical(manifest))
         for name, data in assets.items():
             self.gh.upload(target, name, data)
-        control = self.control_draft("publish", manifest)
+        control = self.control_draft("publish")
         journal = self.snapshot(manifest, "publish", control, target)
         return self.transact(control, journal)
 
@@ -580,13 +583,13 @@ class Publisher:
         self.registry.verify_images(manifest)
         return manifest
 
-    def control_draft(self, operation, manifest):
+    def control_draft(self, operation):
         run_id = os.environ.get("GITHUB_RUN_ID", "")
         attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
         require(re.fullmatch(r"[1-9][0-9]*", run_id) and re.fullmatch(r"[1-9][0-9]*", attempt),
                 "A transaction requires GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT")
         control_tag = f"{operation}-journal-{run_id}-{attempt}"
-        control = self.gh.draft(control_tag, manifest["revision"],
+        control = self.gh.draft(control_tag,
             "INTERNAL RELEASE JOURNAL. Keep this release as a draft; never publish or delete while unresolved.")
         require(self.read_journal(control) is None, "Attempt already has a journal; use recover")
         return control
@@ -603,7 +606,7 @@ class Publisher:
                 self.registry.digest(IMAGE_REPOS[c], "latest") == manifest["images"][c]["digest"]
                 for c in COMPONENTS):
             return {"status": "already-current", "tag": tag}
-        control = self.control_draft("rollback", manifest)
+        control = self.control_draft("rollback")
         journal = self.snapshot(manifest, "rollback", control, target)
         return self.transact(control, journal)
 
@@ -614,6 +617,46 @@ class Publisher:
                 "inspect drafts if it is already resolved, already published, or ambiguous")
         return self.reconcile(*matches[0])
 
+    def verified_attempt(self, run_id, tag):
+        version_tuple(tag)
+        require(re.fullmatch(r"[1-9][0-9]*", run_id), "Expected a numeric release run ID")
+        path = self.gh.endpoint(f"actions/runs/{run_id}")
+        run = self.gh.api(path)
+        require(str(run["id"]) == run_id and run["path"] == ".github/workflows/docker-publish.yml"
+                and run["repository"]["full_name"] == run["head_repository"]["full_name"] == REPOSITORY
+                and run["status"] == "completed" and run["conclusion"] == "failure",
+                "Expected a failed upstream release workflow")
+        revision = self.gh.tag_revision(tag)
+        require((run["event"] == "push" and run["head_branch"] == tag and run["head_sha"] == revision)
+                or (run["event"] == "workflow_dispatch" and run["head_branch"] == "main"),
+                "Only a tag push or a manual release from main can be retried")
+        self.gh.check_main_ancestor(run["head_sha"])
+        attempt = run["run_attempt"]
+        response = self.gh.api(f"{path}/attempts/{attempt}/jobs?per_page=100")
+        jobs = response["jobs"]
+        require(len(jobs) == response["total_count"] and all(
+            str(j["run_id"]) == run_id and j["run_attempt"] == attempt
+            and j["head_sha"] == run["head_sha"] for j in jobs), "Incomplete or mixed job attempts")
+        results = {j["name"]: j["conclusion"] for j in jobs}
+        required = ("plan", "quality", "candidates (backend)", "candidates (frontend)",
+                    "manifest", "smoke (amd64)", "smoke (arm64)")
+        require(len(results) == len(jobs) and results.get("publish") == "failure"
+                and all(results.get(name) == "success" for name in required),
+                "Both candidates and smoke checks must have passed before publication failed")
+        return str(attempt), revision
+
+    def retry_publish(self, run_id, tag):
+        attempt, revision = self.verified_attempt(run_id, tag)
+        with tempfile.TemporaryDirectory(prefix="verified-release-") as directory:
+            root = Path(directory)
+            for kind in ("manifest", "sboms"):
+                command(["gh", "run", "download", run_id, "--repo", REPOSITORY, "--dir",
+                         str(root / kind), "--name", f"release-{kind}-{run_id}-{attempt}"])
+            manifest = validate_manifest(json.loads((root / "manifest" / MANIFEST_NAME).read_bytes()))
+            require((manifest["run_id"], manifest["run_attempt"], manifest["tag"], manifest["revision"])
+                    == (run_id, attempt, tag, revision), "Verified artifacts do not match this tag and attempt")
+            return self.publish(manifest, root / "sboms")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -621,6 +664,9 @@ def main():
     publish_parser = sub.add_parser("publish")
     publish_parser.add_argument("--manifest", required=True, type=Path)
     publish_parser.add_argument("--assets-dir", required=True, type=Path)
+    retry = sub.add_parser("retry-publish")
+    retry.add_argument("--tag", required=True)
+    retry.add_argument("--run-id", required=True)
     for name in ("check-preflight", "recover", "rollback"):
         child = sub.add_parser(name)
         child.add_argument("--tag", required=True)
@@ -636,6 +682,8 @@ def main():
     publisher = Publisher()
     if args.operation == "publish":
         result = publisher.publish(json.loads(args.manifest.read_bytes()), args.assets_dir)
+    elif args.operation == "retry-publish":
+        result = publisher.retry_publish(args.run_id, args.tag)
     elif args.operation == "check-preflight":
         result = publisher.check_preflight(args.tag)
     else:

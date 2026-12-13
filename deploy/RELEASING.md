@@ -166,6 +166,15 @@ gh workflow run release-recover.yml --ref main \
 
 也可使用待发布的 `vX.Y.Z` 定位唯一未解决 journal。若已解决、存在多个匹配、原指针被其他路径修改，脚本失败并要求检查记录，不猜测覆盖。
 
+若质量检查、两个候选镜像、清单和双架构验收都已通过，只有 `publish` 阶段失败，可在处理完未解决的 journal 后，使用原发布运行的 ID 重试发布。
+
+```bash
+gh workflow run release-recover.yml --ref main \
+  -f operation=retry-publish -f tag=vX.Y.Z -f run_id=123456789
+```
+
+此操作在同一发布锁内核对原运行和各任务结果，只读取该次尝试的清单与两份 SBOM，再按正常发布流程核对 Git 标签、镜像摘要、版本及已有附件。不会重建镜像或混用其他运行的产物。原运行的验收未通过、产物已过期或与标签不符时，重试会停止。
+
 质量/构建阶段的暂时故障可使用 **Re-run all jobs**。不要只重跑失败 job 后混用不同 attempt 的候选：artifact 绑定会明确拒绝这种组合。已经进入晋级并留下固定版本镜像的失败，先恢复稳定渠道；修复代码或重建得到不同 digest 时使用新的 patch 版本。已公开版本在 prepare 阶段拒绝重建。发布器自身对同一已公开 manifest 提供无写入的幂等核对。
 
 ## 回滚稳定渠道
