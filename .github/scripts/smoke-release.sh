@@ -234,7 +234,10 @@ assert.match(await runtime.text(), /^window\.__TG_VAULT_CONFIG__\s*=\s*\{\s*API_
 const direct = await json('http://127.0.0.1:51947/api/auth/status');
 const proxied = await json('http://frontend/api/auth/status');
 assert.deepEqual(proxied, direct, 'Frontend API proxy must reach this backend/database');
-assert.deepEqual(proxied, { setupRequired: true, passwordRequired: true, telegramPinRequired: false });
+const initialStatus = { setupRequired: true, passwordRequired: true, telegramPinRequired: false };
+// The v3.1.0 bootstrap pair predates the explicit session flag.
+if (version !== '3.1.0') initialStatus.authenticated = false;
+assert.deepEqual(proxied, initialStatus);
 const unauthenticated = await json('http://frontend/api/auth/verify', 428);
 assert.equal(unauthenticated.valid, false);
 assert.equal(unauthenticated.setupRequired, true);

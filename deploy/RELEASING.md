@@ -39,7 +39,7 @@
 
 仅支持严格的稳定版本 `vX.Y.Z`。`v3.2.0-rc.1`、带 build metadata 的 tag、前导零等均拒绝进入稳定渠道。Fork 的 tag 不允许写入上游。
 
-手动 release 必须从 `main` 工作流发起；tag 对应提交必须位于 `main` 的历史上。所有后续 job 均 checkout 已解析的完整 SHA，不能在构建和晋级之间重新取最新 main。晋级前和公开前再次核对远端 tag 未被移动。
+手动 release 必须从 `main` 工作流发起，tag 对应提交必须位于 `main` 的历史上。构建和晋级使用 tag 解析出的完整 SHA。镜像验收脚本固定在触发工作流时的提交，按本次清单中的 digest 检查镜像。这样修复验收脚本后可从 `main` 重新发起发布，无需移动 tag。晋级前和公开前再次核对远端 tag 未被移动。
 
 顶层权限是 `contents:read`。PR 和普通 CI 无 package 写权限；checkout 不持久化凭据；Actions 固定完整 commit SHA；Node 固定 `24.22.3`，runner 固定 `ubuntu-24.04`。SBOM 使用该 Node 工具链内的 `npm sbom`，不临时下载未指定版本的 npx 包。
 
