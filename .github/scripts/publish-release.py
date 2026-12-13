@@ -59,6 +59,14 @@ def version_tuple(tag):
     return tuple(map(int, tag[1:].split(".")))
 
 
+def release_notes(tag, revision):
+    changelog = command(["git", "show", f"{revision}:CHANGELOG.md"]).decode("utf-8")
+    sections = re.findall(rf"^# {re.escape(tag)}[ \t]*\n(.*?)(?=^# |\Z)", changelog, re.M | re.S)
+    require(len(sections) == 1 and sections[0].strip(),
+            f"Expected one non-empty CHANGELOG.md section for {tag}")
+    return sections[0].strip()
+
+
 def validate_manifest(value):
     keys = {"schema_version", "repository", "tag", "version", "revision", "run_id",
             "run_attempt", "platforms", "images"}
@@ -546,9 +554,8 @@ class Publisher:
             require(isinstance(value, dict) and value.get("bomFormat") == "CycloneDX",
                     f"Invalid CycloneDX SBOM: {name}")
             assets[name] = data
-        target = self.gh.draft(manifest["tag"], manifest["revision"],
-            f"Verified release {manifest['tag']}\n\nSource: `{manifest['revision']}`\n\n"
-            "Installers resolve the paired image digests from release-manifest.json.\n")
+        notes = release_notes(manifest["tag"], manifest["revision"])
+        target = self.gh.draft(manifest["tag"], manifest["revision"], notes)
         old_manifest = self.gh.asset(target, MANIFEST_NAME)
         if old_manifest is not None:
             previous = validate_manifest(json.loads(old_manifest))
