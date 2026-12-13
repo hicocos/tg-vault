@@ -91,8 +91,10 @@ def prepare() -> dict:
                 "Only stable tags vX.Y.Z are supported; prereleases never update stable")
         # Fetch an exact ref, not an arbitrary command or revision expression.
         git("fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main")
-        git("fetch", "--no-tags", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
-        resolved = git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
+        # actions/checkout can store the peeled commit in the runner's local
+        # tag. Resolve the remote tag without replacing that local ref.
+        git("fetch", "--no-tags", "origin", f"refs/tags/{tag}")
+        resolved = git("rev-parse", "--verify", "FETCH_HEAD^{commit}")
         require(bool(SHA.fullmatch(resolved)), "Tag did not resolve to a commit")
         if event == "push":
             require(resolved == sha, "Tag moved after this run was queued")
