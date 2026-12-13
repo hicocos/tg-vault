@@ -113,11 +113,11 @@ export function generateMediaPreview(
                     .webp({ quality: 86, effort: 4 }).toFile(target), workSignal);
             } else {
                 await runMediaProcess(process.env.FFMPEG_PATH || 'ffmpeg', [
-                    ...ffmpegInputArgs(source), '-vf', 'scale=-2:720', '-c:v', 'libx264', '-c:a', 'aac',
+                    ...ffmpegInputArgs(), '-vf', 'scale=-2:720', '-c:v', 'libx264', '-c:a', 'aac',
                     '-threads', String(mediaThreads), '-preset', 'veryfast', '-crf', '23',
                     '-movflags', '+faststart', '-pix_fmt', 'yuv420p', '-profile:v', 'baseline',
                     '-level', '3.1', '-b:a', '128k', '-f', 'mp4', temporary,
-                ], { timeoutMs: mediaPreviewTimeoutMs, signal: workSignal });
+                ], { inputPath: source, timeoutMs: mediaPreviewTimeoutMs, signal: workSignal });
             }
             workSignal.throwIfAborted();
             if ((await fs.stat(temporary)).size === 0) throw new Error('Empty preview output');

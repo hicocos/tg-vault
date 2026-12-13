@@ -4,7 +4,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 
-import filesRouter from './routes/files.js';
+import filesRouter, { legacyMediaHandler } from './routes/files.js';
 import scopedFolderOperationsRouter from './routes/folderOperations.js';
 import uploadRouter, { apiRouter as apiUploadRouter } from './routes/upload.js';
 import storageRouter from './routes/storage.js';
@@ -130,21 +130,18 @@ app.use(cors({
             return callback(null, false);
         },
     credentials: !allowAnyOrigin,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
+    methods: ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH'],
     allowedHeaders: ['Content-Type', 'X-API-Key', 'X-Upload-Id', 'X-Chunk-Index', 'X-Chunk-Size', 'X-Chunk-Sha256', 'X-Content-SHA256', 'Content-Range', 'X-Confirmation-Token', 'X-MCP-Upload-Ticket', 'Authorization', 'MCP-Protocol-Version', 'MCP-Session-Id', 'Last-Event-ID'],
-    exposedHeaders: ['MCP-Session-Id', 'WWW-Authenticate'],
+    exposedHeaders: ['MCP-Session-Id', 'WWW-Authenticate', 'Retry-After', 'X-Request-Id'],
 }));
-
-const parseJson = express.json({ limit: process.env.JSON_BODY_LIMIT || '2mb' });
-// One MiB of text can expand to six MiB when JSON escapes control characters.
-const parseMcpJson = express.json({ limit: '7mb' });
-app.use((req, res, next) => (req.path === '/mcp' || req.path === '/mcp/' ? parseMcpJson : parseJson)(req, res, next));
 
 app.use((req, res, next) => {
     const provided = normalizeRequestId(req.headers['x-request-id']);
     const requestId = provided || crypto.randomUUID();
     res.locals.requestId = requestId;
     res.setHeader('X-Request-Id', requestId);
+    // 文件列表、下载地址和账户设置都可能包含私密数据。媒体响应按需单独指定缓存策略。
+    res.setHeader('Cache-Control', 'private, no-store');
     next();
 });
 
@@ -177,21 +174,29 @@ app.use(helmet({
     hsts: { maxAge: 31536000, includeSubDomains: true },
 }));
 
+const parseJson = express.json({ limit: process.env.JSON_BODY_LIMIT || '2mb' });
+// One MiB of text can expand to six MiB when JSON escapes control characters.
+const parseMcpJson = express.json({ limit: '7mb' });
+app.use((req, res, next) => {
+    const parse = req.path === '/mcp' || req.path === '/mcp/' ? parseMcpJson : parseJson;
+    parse(req, res, (error?: { status?: number }) => {
+        // 解析异常可能携带完整请求体（含密码或密钥），不能把它写入日志。
+        if (!error) return next();
+        if (error.status === 413) return res.status(413).json({ error: 'JSON 请求体过大', code: 'PAYLOAD_TOO_LARGE' });
+        if (error.status === 415) return res.status(415).json({ error: '不支持的请求编码', code: 'UNSUPPORTED_ENCODING' });
+        if (error.status === 400) return res.status(400).json({ error: 'JSON 请求体无效', code: 'INVALID_JSON' });
+        next(error);
+    });
+});
+
 // 认证路由（不需要认证）
 app.use('/api/auth', authRouter);
 app.use('/mcp', mcpRouter);
 app.use('/api/mcp/admin', mcpAdminRouter);
 
-// 静态文件服务（需要认证）
-app.use('/uploads', requireAuth, express.static(UPLOAD_DIR, {
-    maxAge: '1d',
-    etag: true,
-}));
-
-app.use('/thumbnails', requireAuth, express.static(THUMBNAIL_DIR, {
-    maxAge: '7d',
-    etag: true,
-}));
+// 旧的静态链接也必须隔离上传内容，并在复用缓存前检查登录状态。
+app.use('/uploads', requireAuth, legacyMediaHandler(UPLOAD_DIR));
+app.use('/thumbnails', requireAuth, legacyMediaHandler(THUMBNAIL_DIR));
 
 // API 路由（需要认证）
 // 文件夹操作路由仅提供更具体的 batch-delete/rename-folder/move-folder 端点，需先挂载。
@@ -246,8 +251,9 @@ app.get('/health', (_req, res) => {
 });
 
 // 错误处理
-app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    console.error('❌ 错误:', err);
+app.use((err: Error, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err);
+    console.error('❌ 请求处理失败', res.locals.requestId, err.stack || err.name);
     res.status(500).json({ error: '服务器内部错误' });
 });
 

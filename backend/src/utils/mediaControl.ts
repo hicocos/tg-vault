@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { constants, open } from 'node:fs/promises';
 import sharp from 'sharp';
 
 function integerSetting(name: string, fallback: number, min: number, max: number): number {
@@ -91,14 +92,28 @@ export class MediaProcessTimeoutError extends Error {
     }
 }
 
-/** No shell or detached descendants: SIGKILL and close both precede slot release. */
+// 只把本次上传的文件描述符交给 FFmpeg。fd 支持视频定位，输入不能另行打开路径或网络地址。
+const mediaInputArgs = ['-protocol_whitelist', 'fd', '-i', 'fd:'];
+
 export function runMediaProcess(
     executable: string,
     args: readonly string[],
-    options: { timeoutMs: number; signal?: AbortSignal },
+    options: { inputPath: string; timeoutMs: number; signal?: AbortSignal },
 ): Promise<string> {
-    return runMediaTask(() => new Promise<string>((resolve, reject) => {
-        const child = spawn(executable, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    return runMediaTask(async () => {
+        await using input = await open(options.inputPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        if (!(await input.stat()).isFile()) throw new Error('Media input must be a regular file');
+        options.signal?.throwIfAborted();
+        return await executeMediaProcess(executable, args, input.fd, options);
+    }, options.signal);
+}
+
+/** No shell or detached descendants: SIGKILL and close both precede slot release. */
+function executeMediaProcess(
+    executable: string, args: readonly string[], inputFd: number, options: { timeoutMs: number; signal?: AbortSignal },
+): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+        const child = spawn(executable, args, { stdio: [inputFd, 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
         let failure: unknown;
@@ -113,12 +128,12 @@ export function runMediaProcess(
         const abort = () => stop(options.signal!.reason);
         const timer = setTimeout(() => stop(new MediaProcessTimeoutError(executable, options.timeoutMs)), options.timeoutMs);
         options.signal?.addEventListener('abort', abort, { once: true });
-        child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
             if (stdout.length + chunk.length > 1024 * 1024) {
                 stop(new Error(`${executable} output exceeds 1 MiB`));
             } else stdout += chunk;
         });
-        child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
             stderr = (stderr + chunk).slice(-16_384);
         });
         child.on('error', error => {
@@ -134,7 +149,7 @@ export function runMediaProcess(
             else if (code !== 0) reject(new Error(`${executable} exited (${signal || code}): ${stderr.trim()}`));
             else resolve(stdout);
         });
-    }), options.signal);
+    });
 }
 
 export interface MediaProbeData {
@@ -144,14 +159,14 @@ export interface MediaProbeData {
 
 export async function probeMedia(filePath: string, signal?: AbortSignal): Promise<MediaProbeData> {
     const output = await runMediaProcess(process.env.FFPROBE_PATH || 'ffprobe', [
-        '-v', 'error', '-threads', String(mediaThreads), '-show_streams', '-show_format', '-of', 'json', filePath,
-    ], { timeoutMs: mediaProbeTimeoutMs, signal });
+        '-v', 'error', '-threads', String(mediaThreads), '-show_streams', '-show_format', '-of', 'json', ...mediaInputArgs,
+    ], { inputPath: filePath, timeoutMs: mediaProbeTimeoutMs, signal });
     return JSON.parse(output) as MediaProbeData;
 }
 
 /** Input decoder, simple/complex filters and output encoder all have explicit bounds. */
-export function ffmpegInputArgs(filePath: string): string[] {
+export function ffmpegInputArgs(): string[] {
     return ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
         '-filter_threads', String(mediaThreads), '-filter_complex_threads', String(mediaThreads),
-        '-threads', String(mediaThreads), '-i', filePath];
+        '-threads', String(mediaThreads), ...mediaInputArgs];
 }

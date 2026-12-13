@@ -246,7 +246,7 @@ const definitions: McpTool[] = [
         inputSchema: { q: z.string().max(200).optional(), limit: z.number().int().min(1).max(100).default(50), offset: z.number().int().min(0).default(0) },
         run: async (ctx, input) => {
             const built = buildFolderAggregationQuery(ctx.target.provider.name === 'local' ? { kind: 'local' }
-                : { kind: 'account', accountId: ctx.target.accountId! }, normalizeFileQuery({ q: input.q, sort: 'name', direction: 'asc' }));
+                : { kind: 'account', accountId: ctx.target.accountId! }, normalizeFileQuery({ q: input.q, sort: 'name', direction: 'asc' }), 'summary');
             const result = await query(`${built.text} LIMIT $${built.params.length + 1} OFFSET $${built.params.length + 2}`, [...built.params, input.limit + 1, input.offset]);
             return { folders: result.rows.slice(0, input.limit).map(row => ({ path: row.folder, fileCount: row.file_count,
                 totalSizeBytes: String(row.total_size_bytes), isFavorite: row.is_favorite, updatedAt: row.latest_at })),

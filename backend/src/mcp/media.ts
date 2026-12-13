@@ -1,15 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { Readable } from 'node:stream';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { query } from '../db/index.js';
-import { isPathInside } from '../utils/localPath.js';
-import { buildCloudMediaResponse } from '../services/cloudMediaResponse.js';
-import { streamMediaResponse } from '../services/mediaStreamResponse.js';
+import { resolveStorageFile, UnsafeLocalPathError } from '../utils/localPath.js';
+import { resetMediaHeaders, setMediaResponseHeaders } from '../services/mediaResponseHeaders.js';
+import { sendUnsatisfiedRange, serveLocalMedia, streamCloudMedia } from '../services/mediaStreamResponse.js';
 import { McpError, type McpContext } from './contracts.js';
-import { getMcpPrincipal, hashMcpSecret, mcpEndpoint, resolveMcpTarget } from './security.js';
+import { hashMcpSecret, mcpEndpoint, resolveMcpTarget } from './security.js';
 import { safeMcpError, recordMcpAudit } from './operations.js';
 
 type MediaPurpose = 'download' | 'preview' | 'thumbnail';
@@ -31,19 +29,9 @@ export async function issueMediaLink(context: McpContext, fileId: string, purpos
     return { url: `${mcpEndpoint()}/media/${fileId}/${purpose}?token=${token}`, expiresAt };
 }
 
-async function localMediaPath(root: string, candidate: string): Promise<string> {
-    const resolvedRoot = path.resolve(root);
-    const resolved = path.resolve(candidate);
-    if (!isPathInside(resolvedRoot, resolved)) throw new McpError('MEDIA_UNAVAILABLE', 'Media source is unavailable.');
-    const real = await fs.realpath(resolved);
-    if (!isPathInside(await fs.realpath(resolvedRoot), real)) throw new McpError('MEDIA_UNAVAILABLE', 'Media source is unavailable.');
-    if (!(await fs.stat(real)).isFile()) throw new McpError('MEDIA_UNAVAILABLE', 'Media source is unavailable.');
-    return real;
-}
-
 async function cachedMediaPath(fileId: string, column: 'thumbnail_path' | 'preview_path', root: string, cachedPath: string): Promise<string | undefined> {
     try {
-        return await localMediaPath(root, path.join(root, path.basename(cachedPath)));
+        return await resolveStorageFile(root, path.join(root, path.basename(cachedPath)));
     } catch (error) {
         if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code || '')) throw error;
         // Do not clear a replacement written by a concurrent derivative job.
@@ -68,21 +56,14 @@ export async function handleMcpMedia(req: Request, res: Response): Promise<void>
         if (!link) throw new McpError('UNAUTHORIZED', 'This media link is invalid or expired.');
         clientId = link.client_id;
         storageId = link.storage_id;
-        const client = await getMcpPrincipal(link.client_id);
-        const context = await resolveMcpTarget(client, link.storage_id, 'files:download');
+        const context = await resolveMcpTarget({ id: link.client_id }, link.storage_id, 'files:download');
         const file = await scopedFile(context, fileId);
-        res.set({
-            'Cache-Control': 'private, no-store',
-            'Referrer-Policy': 'no-referrer',
-            'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'",
-            'X-Content-Type-Options': 'nosniff',
-            'Content-Disposition': `${purpose === 'download' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(file.name).replace(/'/g, '%27')}`,
-        });
+        res.set('Cache-Control', 'private, no-store');
         const thumbnailRoot = process.env.THUMBNAIL_DIR || './data/thumbnails';
         const previewRoot = process.env.PREVIEW_DIR || './data/previews';
         const uploadRoot = process.env.UPLOAD_DIR || './data/uploads';
         let localPath: string | undefined;
-        let mime = file.mime_type || 'application/octet-stream';
+        let mime = file.mime_type;
         if (purpose === 'thumbnail') {
             if (!file.thumbnail_path) throw new McpError('MEDIA_UNAVAILABLE', 'No thumbnail is available for this file.');
             localPath = await cachedMediaPath(fileId, 'thumbnail_path', thumbnailRoot, file.thumbnail_path);
@@ -93,27 +74,26 @@ export async function handleMcpMedia(req: Request, res: Response): Promise<void>
             // Evicted previews fall back to the same scoped original.
             if (localPath) mime = file.type === 'video' ? 'video/mp4' : 'image/webp';
         }
+        const name = localPath ? path.basename(localPath) : file.name;
         if (!localPath && file.source === 'local') {
-            localPath = await localMediaPath(uploadRoot, file.path || path.join(uploadRoot, file.stored_name));
+            localPath = await resolveStorageFile(uploadRoot, file.path || path.join(uploadRoot, file.stored_name));
         }
-        res.type(mime);
-        if (!/^(image\/(jpeg|png|gif|webp|avif)|video\/|audio\/|text\/plain)/i.test(mime)) res.attachment(file.name);
         if (localPath) {
-            await new Promise<void>((resolve, reject) => res.sendFile(localPath!, { cacheControl: false, lastModified: false }, error => error ? reject(error) : resolve()));
+            await serveLocalMedia(req, res, localPath, mime, { name, download: purpose === 'download', cacheControl: 'private, no-store' });
         } else {
-            const source = await context.target.provider.getFileStream(file.path, { range: req.headers.range }) as Readable & { upstreamStatus?: number; upstreamHeaders?: Record<string, string> };
-            const response = buildCloudMediaResponse({ upstreamStatus: source.upstreamStatus, upstreamHeaders: source.upstreamHeaders, requestedRange: req.headers.range });
-            res.status(response.status).set(response.headers);
-            await streamMediaResponse(req, res, source);
+            setMediaResponseHeaders(res, mime, name, purpose === 'download');
+            await streamCloudMedia(req, res, context.target.provider, file.path);
         }
         await recordMcpAudit(clientId, `media.${purpose}`, storageId, 'success', null, Date.now() - started);
     } catch (error) {
-        const result = safeMcpError((error as NodeJS.ErrnoException).code === 'EACCES'
+        const result = safeMcpError(error instanceof UnsafeLocalPathError || (error as NodeJS.ErrnoException).code === 'EACCES'
             ? new McpError('MEDIA_UNAVAILABLE', 'The media source cannot be read.') : error);
         if (res.headersSent) res.destroy();
         else {
-            for (const name of ['Content-Disposition', 'Content-Length', 'Content-Range', 'Content-Encoding', 'Accept-Ranges', 'ETag', 'Last-Modified']) res.removeHeader(name);
-            res.status(result.error.code === 'UNAUTHORIZED' ? 401 : result.error.code === 'FORBIDDEN' ? 403 : 404).set('Cache-Control', 'no-store').type('application/json').json(result);
+            resetMediaHeaders(res);
+            if (!sendUnsatisfiedRange(res, error)) {
+                res.status(result.error.code === 'UNAUTHORIZED' ? 401 : result.error.code === 'FORBIDDEN' ? 403 : 404).json(result);
+            }
         }
         await recordMcpAudit(clientId, 'media', storageId, 'error', result.error.code, Date.now() - started);
     }

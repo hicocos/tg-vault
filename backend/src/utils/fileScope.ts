@@ -47,20 +47,15 @@ export interface PhysicalDeleteFile {
 }
 
 export function resolvePhysicalDeletePath(file: PhysicalDeleteFile): string {
-    if (
-        file.source === 'webdav'
-        && file.name === '.folder'
-        && file.mime_type === 'application/x-directory'
-        && file.folder
-    ) {
-        return `${String(file.folder).replace(/^\/+|\/+$/g, '')}/`;
-    }
     const storedPath = file.path || file.stored_name;
     if (!storedPath) throw new Error('文件索引缺少物理存储路径');
     return storedPath;
 }
 
 export async function removePhysicalFile(file: any): Promise<void> {
+    // 创建空目录只写入索引。删除 WebDAV 集合还会连带删除确认范围以外的文件。
+    if (file.name === '.folder' && file.mime_type === 'application/x-directory') return;
+
     if (CLOUD_SOURCES.has(file.source)) {
         const { storageManager } = await import('../services/storage.js');
         const provider = storageManager.getProvider(`${file.source}:${file.storage_account_id}`);

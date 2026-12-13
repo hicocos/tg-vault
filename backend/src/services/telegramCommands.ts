@@ -1016,7 +1016,7 @@ export async function handleTelegramFileBrowserCallback(client: TelegramClient, 
             await client.invoke(new Api.messages.SetBotCallbackAnswer({ queryId: update.queryId, message: t(locale, 'commands.fileShareUnsupported'), alert: true }));
             return;
         }
-        const relative = getSignedUrl(String(file.id), 'download', 3600);
+        const relative = getSignedUrl(String(file.id), 'download', undefined, file.storage_account_id ?? 'local');
         const base = (process.env.VITE_API_URL || process.env.OAUTH_CALLBACK_BASE_URL || '').replace(/\/$/, '');
         const link = base ? `${base}${relative}` : relative;
         await client.sendMessage(update.peer, { message: t(locale, 'commands.fileSignedLink', { link }) });

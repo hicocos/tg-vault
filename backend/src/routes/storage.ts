@@ -176,7 +176,7 @@ router.get('/stats', requireAuth, async (_req: Request, res: Response) => {
         const diskSpace = await checkDiskSpace(diskPath);
         const result = await query(`
             SELECT COUNT(*) as file_count, COALESCE(SUM(size), 0) as total_size
-            FROM files WHERE ${scope.clause}
+            FROM files WHERE ${scope.clause} AND name <> '.folder'
         `, scope.params);
         const account = activeAccountId
             ? (await query(`SELECT last_probe_status, last_probed_at FROM storage_accounts WHERE id = $1`, [activeAccountId])).rows[0]
@@ -238,7 +238,7 @@ router.get('/stats/types', requireAuth, async (_req: Request, res: Response) => 
                 COUNT(*) as count,
                 COALESCE(SUM(size), 0) as total_size
             FROM files
-            WHERE ${scope.clause}
+            WHERE ${scope.clause} AND name <> '.folder'
             GROUP BY type
             ORDER BY total_size DESC
         `, scope.params);

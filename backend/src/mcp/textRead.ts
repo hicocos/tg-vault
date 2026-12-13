@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { requireTargetFile } from '../services/scopedFiles.js';
-import { isPathInside } from '../utils/localPath.js';
+import { resolveStoragePath, UnsafeLocalPathError } from '../utils/localPath.js';
 import { McpError, type McpContext } from './contracts.js';
 import { firstHeader, type CloudMediaResponseInput } from '../services/cloudMediaResponse.js';
 
@@ -183,12 +183,12 @@ export async function readTextFile(context: McpContext, input: TextReadInput): P
     let totalBytes: number | undefined;
     let versionSource = 'index-and-local-stat';
     if (file.source === 'local') {
-        const root = await fs.realpath(process.env.UPLOAD_DIR || './data/uploads');
-        const candidate = path.resolve(file.path || path.join(root, file.stored_name));
-        if (!isPathInside(root, candidate)) throw new McpError('MEDIA_UNAVAILABLE', 'File is outside the managed storage directory.');
-        const real = await fs.realpath(candidate);
-        if (!isPathInside(root, real)) throw new McpError('MEDIA_UNAVAILABLE', 'File is outside the managed storage directory.');
-        const handle = await fs.open(real, constants.O_RDONLY | constants.O_NOFOLLOW);
+        const root = process.env.UPLOAD_DIR || './data/uploads';
+        const real = await resolveStoragePath(root, file.path || path.join(root, file.stored_name)).catch(error => {
+            if (error instanceof UnsafeLocalPathError) throw new McpError('MEDIA_UNAVAILABLE', 'File is outside the managed storage directory.');
+            throw error;
+        });
+        const handle = await fs.open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
             const stat = await handle.stat();
             totalBytes = stat.size;

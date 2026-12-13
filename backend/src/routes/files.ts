@@ -1,26 +1,29 @@
-import { Router, Request, Response } from 'express';
+import express, { Router, Request, Response } from 'express';
 import { buildStorageCapabilities } from '../utils/storageProductContract.js';
 import { query } from '../db/index.js';
-import fs from 'fs';
 import path from 'path';
 import { getSignedUrl } from '../middleware/signedUrl.js';
+import { isUuid } from '../utils/typeGuards.js';
 import { CLOUD_SOURCES, getCurrentStorageScope, getScopedFileById, nextParam, removePhysicalFile, updateScopedFileById } from '../utils/fileScope.js';
+import { FileOperationError, normalizeFileName } from '../services/scopedFiles.js';
 import { createFileDeletionService } from '../services/fileDeletion.js';
 import { webDestructiveConfirmationStore } from '../services/webDestructiveConfirmation.js';
 import { getAuthToken } from './auth.js';
-import { isPathInside } from '../utils/localPath.js';
+import { resolveStorageFile, UnsafeLocalPathError } from '../utils/localPath.js';
 import { generateMediaPreview } from '../utils/thumbnail.js';
 import {
     buildFilePageQuery,
     buildFolderAggregationQuery,
     cursorForFile,
+    decodeFileQueryCursor,
     normalizeFileQuery,
     type FileQueryScope,
 } from '../services/fileQuery.js';
 import { normalizeFolderPath } from '../utils/folderPath.js';
-import { buildCloudMediaResponse } from '../services/cloudMediaResponse.js';
-import type { Readable } from 'node:stream';
-import { sendMediaError, streamMediaResponse } from '../services/mediaStreamResponse.js';
+import { formatBytes } from '../utils/fileMetadata.js';
+import { inlineMediaType, setMediaResponseHeaders } from '../services/mediaResponseHeaders.js';
+import { checkCloudMedia, sendMediaError, streamCloudMedia, serveLocalMedia } from '../services/mediaStreamResponse.js';
+import type { IStorageProvider } from '../services/storage/contracts.js';
 
 const router = Router();
 
@@ -28,8 +31,7 @@ router.use((req, res, next) => {
     const storage = req.query.storage;
     if (storage !== undefined && (
         !['GET', 'HEAD'].includes(req.method)
-        || typeof storage !== 'string'
-        || (storage !== 'local' && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(storage))
+        || (storage !== 'local' && !isUuid(storage))
     )) {
         return res.status(400).json({ error: 'invalid file storage scope' });
     }
@@ -47,121 +49,96 @@ const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || './data/uploads');
 const THUMBNAIL_DIR = path.resolve(process.env.THUMBNAIL_DIR || './data/thumbnails');
 const PREVIEW_DIR = path.resolve(process.env.PREVIEW_DIR || './data/previews');
 
-async function getSafeLocalFilePath(file: any): Promise<string> {
-    const candidate = file.path || path.join(UPLOAD_DIR, file.stored_name);
-    const resolved = path.resolve(candidate);
-    if (!isPathInside(UPLOAD_DIR, resolved)) {
-        throw new Error('Unsafe local file path');
+async function existingMediaPath(directory: string, candidate: string): Promise<string | null> {
+    try {
+        return await resolveStorageFile(directory, candidate);
+    } catch (error) {
+        if (error instanceof UnsafeLocalPathError ||
+            ['ENOENT', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG'].includes((error as NodeJS.ErrnoException).code || '')) return null;
+        throw error;
     }
-    if (!fs.existsSync(resolved)) {
-        return resolved;
-    }
-    const real = await fs.promises.realpath(resolved);
-    if (!isPathInside(UPLOAD_DIR, real)) {
-        throw new Error('Unsafe local file path');
-    }
-    return real;
 }
 
-
-async function serveLocalPathWithRange(req: Request, res: Response, filePath: string, mimeType: string, cacheControl: string, etag?: string): Promise<void> {
-    const stat = fs.statSync(filePath);
-    res.set({
-        'Content-Type': mimeType || 'application/octet-stream',
-        'Cache-Control': cacheControl,
-        'Accept-Ranges': 'bytes',
-        ...(etag ? { 'ETag': etag } : {}),
-    });
-
-    const range = req.headers.range;
-    if (range) {
-        const parsedRange = parseRangeHeader(range, stat.size);
-        if (!parsedRange) {
-            res.status(416);
-            res.set({
-                'Content-Range': `bytes */${stat.size}`,
-                'Accept-Ranges': 'bytes',
-            });
-            res.end();
-            return;
+// 历史路径也走 API 使用的真实路径校验和分段读取，不提供隐藏文件或目录索引。
+export function legacyMediaHandler(directory: string): express.RequestHandler {
+    return async (req, res, next) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+        try {
+            const relative = decodeURIComponent(req.path).slice(1);
+            if (/[\\\0]/.test(relative) || relative.split('/').some(part => !part || part.startsWith('.'))) return next();
+            const real = await existingMediaPath(directory, path.join(directory, relative));
+            if (!real) return res.status(404).end();
+            await serveLocalMedia(req, res, real, express.static.mime.lookup(real), { name: path.basename(relative) });
+        } catch (error) {
+            if (error instanceof URIError) return res.status(400).end();
+            sendMediaError(res, error);
         }
-        const { start, end } = parsedRange;
-        const chunkSize = end - start + 1;
-        res.status(206);
-        res.set({
-            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-            'Content-Length': String(chunkSize),
-        });
-        const stream = fs.createReadStream(filePath, { start, end });
-        await streamMediaResponse(req, res, stream);
+    };
+}
+
+function getSafeLocalFilePath(file: { path: string; stored_name: string }) {
+    return existingMediaPath(UPLOAD_DIR, file.path || path.join(UPLOAD_DIR, file.stored_name));
+}
+
+function getCachedPreviewPath(file: { preview_path: string | null; type: string }) {
+    return file.preview_path && (file.type === 'image' || file.type === 'video')
+        ? existingMediaPath(PREVIEW_DIR, path.join(PREVIEW_DIR, path.basename(file.preview_path)))
+        : null;
+}
+
+function derivativeCacheControl(res: Response): string {
+    // 只有签名仍有效时才能免验证复用。仅靠 Cookie 的请求每次都要核对会话。
+    const expiresAt = res.locals.signedUrlExpiresAt;
+    if (!expiresAt) return 'private, no-cache';
+    const seconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+    return `private, max-age=${Math.min(86400, seconds)}, must-revalidate`;
+}
+
+type CloudMediaFile = { path: string; source: string; storage_account_id: string; name: string; stored_name: string; mime_type: string | null };
+
+const appHosts = new Set([
+    ...(process.env.CORS_ORIGIN || '').split(','),
+    process.env.VITE_API_URL, process.env.OAUTH_CALLBACK_BASE_URL, process.env.OAUTH_FRONTEND_ORIGIN,
+].map(origin => origin && URL.parse(origin)?.hostname).filter(Boolean));
+
+// 云盘自行决定响应头。文件改名后仍要检查存储名，分域部署也要排除 Web 与 API 主机。
+async function directMediaUrl(req: Request, provider: IStorageProvider, file: CloudMediaFile) {
+    if (!inlineMediaType(file.mime_type, file.name) || !inlineMediaType(file.mime_type, file.stored_name)) return '';
+    const url = await provider.getPreviewUrl(file.path);
+    if (!url) return '';
+    const target = URL.parse(url);
+    if (!target || target.protocol !== 'https:' || target.username || target.password) return '';
+    if (appHosts.has(target.hostname) || target.hostname === req.hostname?.toLowerCase()
+        || target.hostname === URL.parse(`https://${req.get('host')}`)?.hostname) return '';
+    return target.href;
+}
+
+async function serveCloudMedia(req: Request, res: Response, file: CloudMediaFile, purpose: 'preview' | 'original' | 'download'): Promise<void> {
+    const { storageManager } = await import('../services/storage.js');
+    const provider = storageManager.getProvider(`${file.source}:${file.storage_account_id}`);
+    // 签名预览和下载不能换取一条有效期更长的云盘直链。只有登录后打开原件才允许跳转。
+    const url = purpose === 'original' ? await directMediaUrl(req, provider, file) : '';
+    res.set('Cache-Control', 'private, no-store');
+    if (url) {
+        res.set('Referrer-Policy', 'no-referrer');
+        res.redirect(url);
         return;
     }
-
-    res.set('Content-Length', String(stat.size));
-    const stream = fs.createReadStream(filePath);
-    await streamMediaResponse(req, res, stream);
-}
-
-async function serveCloudMediaStream(
-    req: Request,
-    res: Response,
-    provider: { getFileStream(path: string, options?: { range?: string }): Promise<NodeJS.ReadableStream> },
-    storedPath: string,
-    mimeType: string,
-): Promise<void> {
-    const range = req.headers.range;
-    const stream = await provider.getFileStream(storedPath, range ? { range } : undefined) as NodeJS.ReadableStream & {
-        upstreamStatus?: number;
-        upstreamHeaders?: Record<string, string | number | string[] | undefined> | { get(name: string): unknown };
-        once(event: string, listener: (...args: any[]) => void): unknown;
-        pipe(destination: NodeJS.WritableStream): unknown;
-        destroy?(error?: Error): void;
-    };
-    const upstream = buildCloudMediaResponse({
-        upstreamStatus: stream.upstreamStatus,
-        upstreamHeaders: stream.upstreamHeaders,
-        requestedRange: range,
-    });
-    res.status(upstream.status).set({
-        'Content-Type': mimeType || 'application/octet-stream',
-        'Cache-Control': 'private, no-store',
-        ...upstream.headers,
-    });
-    await streamMediaResponse(req, res, stream as Readable);
-}
-
-function parseRangeHeader(range: string | undefined, size: number): { start: number; end: number } | null {
-    if (!range) return null;
-    const match = range.match(/^bytes=(\d*)-(\d*)$/);
-    if (!match) return null;
-    let start: number;
-    let end: number;
-    if (match[1] === '' && match[2] === '') return null;
-    if (match[1] === '') {
-        const suffixLength = Number(match[2]);
-        if (!Number.isSafeInteger(suffixLength) || suffixLength <= 0) return null;
-        start = Math.max(size - suffixLength, 0);
-        end = size - 1;
-    } else {
-        start = Number(match[1]);
-        end = match[2] === '' ? size - 1 : Number(match[2]);
-    }
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || start >= size) {
-        return null;
-    }
-    return { start, end: Math.min(end, size - 1) };
+    setMediaResponseHeaders(res, file.mime_type, file.name, purpose === 'download');
+    await streamCloudMedia(req, res, provider, file.path);
 }
 
 function mapFileForList(file: any, storage?: string) {
+    const signedStorage = storage ?? file.storage_account_id ?? 'local';
     return {
         ...file,
-        size: formatFileSize(file.size),
+        size: formatBytes(Number(file.size)),
         date: formatRelativeTime(file.created_at),
         browseStorage: storage,
         thumbnailUrl: file.thumbnail_path
-            ? getSignedUrl(file.id, 'thumbnail', undefined, storage)
+            ? getSignedUrl(file.id, 'thumbnail', undefined, signedStorage)
             : undefined,
-        previewUrl: getSignedUrl(file.id, 'preview', undefined, storage),
+        previewUrl: getSignedUrl(file.id, 'preview', undefined, signedStorage),
     };
 }
 
@@ -176,11 +153,11 @@ async function getFileQueryScope(storage?: string): Promise<FileQueryScope> {
 
 async function queryFilesPage(rawOptions: Record<string, unknown>, storage?: string) {
     const options = normalizeFileQuery(rawOptions);
-    if (options.cursor && !decodeCursorForOptions(options.cursor, options.sort, options.direction)) {
+    if (options.cursor && !decodeFileQueryCursor(options.cursor, options.sort, options.direction)) {
         throw new Error('invalid cursor');
     }
     const scope = await getFileQueryScope(storage);
-    const built = buildFilePageQuery(scope, options);
+    const built = buildFilePageQuery(scope, options, rawOptions.page === 'cursor' ? ["name <> '.folder'"] : []);
     const result = await query(built.text, built.params);
     const rows = result.rows.slice(0, options.limit);
     return {
@@ -190,15 +167,6 @@ async function queryFilesPage(rawOptions: Record<string, unknown>, storage?: str
             : null,
         hasMore: result.rows.length > options.limit,
     };
-}
-
-function decodeCursorForOptions(cursor: string, sort: 'date' | 'name', direction: 'asc' | 'desc'): boolean {
-    try {
-        const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as Record<string, unknown>;
-        return parsed.sort === sort && parsed.direction === direction && typeof parsed.value === 'string' && typeof parsed.id === 'string';
-    } catch {
-        return false;
-    }
 }
 
 function shouldReturnPagedEnvelope(req: Request): boolean {
@@ -227,8 +195,13 @@ router.get('/folders/aggregation', async (req: Request, res: Response) => {
     try {
         const options = normalizeFileQuery(req.query as Record<string, unknown>);
         const scope = await getFileQueryScope(res.locals.readStorage);
-        const built = buildFolderAggregationQuery(scope, options);
+        const view = req.query.view ?? 'full';
+        if (view !== 'full' && view !== 'children' && view !== 'paths') {
+            return res.status(400).json({ error: 'invalid folder view' });
+        }
+        const built = buildFolderAggregationQuery(scope, options, view);
         const result = await query(built.text, built.params);
+        if (view === 'paths') return res.json({ folders: result.rows.map(row => ({ name: row.folder })) });
         res.json({
             folders: result.rows.map((row: any) => ({
                 name: row.folder,
@@ -242,6 +215,7 @@ router.get('/folders/aggregation', async (req: Request, res: Response) => {
                     type: row.cover_type,
                     mime_type: row.cover_mime_type,
                     thumbnail_path: row.cover_thumbnail_path,
+                    storage_account_id: scope.kind === 'account' ? scope.accountId : null,
                     preview_path: row.cover_preview_path,
                     created_at: row.cover_created_at,
                     size: 0,
@@ -326,8 +300,8 @@ router.post('/folders', async (req: Request, res: Response) => {
 
 router.post('/folders/favorite', async (req: Request, res: Response) => {
     try {
-        const { folderName } = req.body;
-        if (!folderName || typeof folderName !== 'string') {
+        const { folderName, favorite } = req.body;
+        if (typeof folderName !== 'string' || !folderName || (favorite !== undefined && typeof favorite !== 'boolean')) {
             return res.status(400).json({ error: '参数错误' });
         }
         let normalizedFolder: string;
@@ -337,49 +311,23 @@ router.post('/folders/favorite', async (req: Request, res: Response) => {
             return res.status(400).json({ error: error instanceof Error ? error.message : '文件夹路径无效' });
         }
 
-        const { storageManager } = await import('../services/storage.js');
-        const activeAccountId = storageManager.getActiveAccountId();
-        const provider = storageManager.getProvider();
-
-        let selectQuery = '';
-        let updateQuery = '';
-        let params: any[] = [];
-
-        if (provider.name === 'local') {
-            selectQuery = `SELECT COUNT(*)::int as cnt, BOOL_AND(is_favorite)::boolean as all_fav
-                           FROM files WHERE source = 'local'
-                           AND (folder = $1 OR LEFT(folder, LENGTH($1) + 1) = $1 || '/')`;
-            updateQuery = `UPDATE files SET is_favorite = $1, updated_at = NOW()
-                           WHERE source = 'local'
-                           AND (folder = $2 OR LEFT(folder, LENGTH($2) + 1) = $2 || '/')`;
-            params = [normalizedFolder];
-        } else {
-            selectQuery = `SELECT COUNT(*)::int as cnt, BOOL_AND(is_favorite)::boolean as all_fav
-                           FROM files WHERE storage_account_id = $1
-                           AND (folder = $2 OR LEFT(folder, LENGTH($2) + 1) = $2 || '/')`;
-            updateQuery = `UPDATE files SET is_favorite = $1, updated_at = NOW()
-                           WHERE storage_account_id = $2
-                           AND (folder = $3 OR LEFT(folder, LENGTH($3) + 1) = $3 || '/')`;
-            params = [activeAccountId, normalizedFolder];
-        }
-
-        const selectResult = await query(selectQuery, params);
-        const count = selectResult.rows[0]?.cnt ?? 0;
-
-        if (!count) {
-            return res.status(404).json({ error: '文件夹不存在或为空' });
-        }
-
-        const allFav = !!selectResult.rows[0]?.all_fav;
-        const newFavorite = !allFav;
-
-        if (provider.name === 'local') {
-            await query(updateQuery, [newFavorite, normalizedFolder]);
-        } else {
-            await query(updateQuery, [newFavorite, activeAccountId, normalizedFolder]);
-        }
-
-        res.json({ success: true, isFavorite: newFavorite });
+        // 收藏视图可能只包含目录的一部分。按用户选择的目标状态更新，兼容旧客户端的切换请求。
+        const scope = await getCurrentStorageScope();
+        const folder = nextParam(scope, 1);
+        const matches = `${scope.clause} AND (folder = ${folder} OR starts_with(folder, ${folder} || '/'))`;
+        const result = await query(
+            `WITH desired AS (
+                SELECT COALESCE(${nextParam(scope, 2)}::boolean, NOT BOOL_AND(is_favorite), TRUE) AS favorite
+                FROM files WHERE ${matches} HAVING COUNT(*) > 0
+            ), changed AS (
+                UPDATE files SET is_favorite = desired.favorite, updated_at = NOW()
+                FROM desired WHERE ${matches} AND is_favorite IS DISTINCT FROM desired.favorite
+            )
+            SELECT favorite FROM desired`,
+            [...scope.params, normalizedFolder, favorite],
+        );
+        if (!result.rows.length) return res.status(404).json({ error: '文件夹不存在或为空' });
+        res.json({ success: true, isFavorite: result.rows[0].favorite });
     } catch (error) {
         console.error('切换文件夹收藏状态失败:', error);
         res.status(500).json({ error: '切换文件夹收藏状态失败' });
@@ -390,20 +338,12 @@ router.post('/folders/favorite', async (req: Request, res: Response) => {
 router.get('/:id([0-9a-fA-F-]{36})', async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
-        const file = await getScopedFileById(id);
+        const file = await getReadFileById(id, res.locals.readStorage);
 
         if (!file) {
             return res.status(404).json({ error: '文件不存在' });
         }
-        res.json({
-            ...file,
-            size: formatFileSize(file.size),
-            date: formatRelativeTime(file.created_at),
-            thumbnailUrl: file.thumbnail_path
-                ? getSignedUrl(file.id, 'thumbnail')
-                : undefined,
-            previewUrl: getSignedUrl(file.id, 'preview'),
-        });
+        res.json(mapFileForList(file, res.locals.readStorage));
     } catch (error) {
         console.error('获取文件信息失败:', error);
         res.status(500).json({ error: '获取文件信息失败' });
@@ -416,27 +356,22 @@ router.get('/:id([0-9a-fA-F-]{36})/media-status', async (req: Request, res: Resp
         const file = await getReadFileById(req.params.id, res.locals.readStorage);
         if (!file) return res.status(404).json({ code: 'FILE_NOT_FOUND', error: '文件记录不存在' });
 
-        if (file.preview_path && (file.type === 'image' || file.type === 'video')) {
-            const localPreviewPath = path.join(PREVIEW_DIR, path.basename(file.preview_path));
-            if (fs.existsSync(localPreviewPath)) {
-                return res.json({ available: true, source: 'local_preview' });
-            }
+        if (await getCachedPreviewPath(file)) {
+            return res.json({ available: true, source: 'local_preview' });
         }
 
         if (file.source === 'local' || file.source === 'web') {
             const filePath = await getSafeLocalFilePath(file);
-            return fs.existsSync(filePath)
+            return filePath
                 ? res.json({ available: true, source: 'local' })
                 : res.status(410).json({ code: 'MEDIA_SOURCE_MISSING', error: '服务器中的源文件已不存在。', reason: 'not_found' });
         }
 
         const { storageManager } = await import('../services/storage.js');
         const provider = storageManager.getProvider(`${file.source}:${file.storage_account_id}`);
-        if (provider.probeFileReadable) await provider.probeFileReadable(file.path);
-        else if (provider.getFileAvailability) await provider.getFileAvailability(file.path);
+        await checkCloudMedia(provider, file.path);
         return res.json({ available: true, source: file.source });
     } catch (error) {
-        console.error('查询媒体源状态失败:', error);
         return sendMediaError(res, error);
     }
 });
@@ -451,98 +386,41 @@ router.get('/:id([0-9a-fA-F-]{36})/preview', async (req: Request, res: Response)
             return res.status(404).json({ error: '文件不存在' });
         }
 
-        const localPreviewPath = file.preview_path && (file.type === 'image' || file.type === 'video')
-            ? path.join(PREVIEW_DIR, path.basename(file.preview_path))
-            : null;
-        if (localPreviewPath && fs.existsSync(localPreviewPath)) {
-            await serveLocalPathWithRange(
-                req,
-                res,
-                localPreviewPath,
-                file.type === 'video' ? 'video/mp4' : 'image/webp',
-                'public, max-age=86400',
-                `"${file.id}-${file.updated_at}-${file.preview_path}"`,
-            );
+        const cached = await getCachedPreviewPath(file);
+        if (cached) {
+            await serveLocalMedia(req, res, cached, file.type === 'video' ? 'video/mp4' : 'image/webp', { cacheControl: derivativeCacheControl(res) });
+            return;
+        }
+        if (CLOUD_SOURCES.has(file.source)) {
+            await serveCloudMedia(req, res, file, 'preview');
             return;
         }
 
-        if (CLOUD_SOURCES.has(file.source)) {
-            try {
-                const { storageManager } = await import('../services/storage.js');
-                const provider = storageManager.getProvider(`${file.source}:${file.storage_account_id}`);
-                const url = await provider.getPreviewUrl(file.path);
-
-                if (url) {
-                    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-                    return res.redirect(url);
-                }
-
-                await serveCloudMediaStream(
-                    req,
-                    res,
-                    provider,
-                    file.path,
-                    file.mime_type || 'application/octet-stream',
-                );
-                return;
-            } catch (err) {
-                console.error(`获取 ${file.source} 预览链接/流失败:`, err);
-                return sendMediaError(res, err);
-            }
-        }
-
-        // 处理本地文件 (source === 'web' 或 'local')
         const filePath = await getSafeLocalFilePath(file);
+        if (!filePath) return res.status(404).json({ error: '文件不存在于服务器' });
 
-        if (!fs.existsSync(filePath)) {
-            return res.status(404).json({ error: '文件不存在于服务器' });
-        }
-
-        let previewPath = file.preview_path;
-        let preferredPreviewPath = previewPath && (file.type === 'image' || file.type === 'video')
-            ? path.join(PREVIEW_DIR, path.basename(previewPath))
-            : null;
-
-        // Backfill previews lazily. Images are cheap enough to generate inline;
-        // videos can be huge, so generate them in the background and stream the
-        // original with Range immediately for this request.
-        if (file.type === 'image' && (!preferredPreviewPath || !fs.existsSync(preferredPreviewPath))) {
-            try {
-                const generatedPreview = await generateMediaPreview(filePath, file.stored_name || file.name, file.mime_type || 'application/octet-stream', file.id);
-                if (generatedPreview) {
-                    previewPath = path.basename(generatedPreview);
-                    preferredPreviewPath = path.join(PREVIEW_DIR, previewPath);
-                    await query('UPDATE files SET preview_path = $1, updated_at = NOW() WHERE id = $2', [previewPath, file.id]);
-                }
-            } catch (previewError) {
-                console.error('懒生成图片预览失败:', previewError);
+        const generate = async () => {
+            const generated = await generateMediaPreview(filePath, file.stored_name || file.name, file.mime_type || 'application/octet-stream', file.id);
+            if (generated) {
+                await query('UPDATE files SET preview_path = $1, updated_at = NOW() WHERE id = $2', [path.basename(generated), file.id]);
             }
-        } else if (file.type === 'video' && (!preferredPreviewPath || !fs.existsSync(preferredPreviewPath))) {
-            void generateMediaPreview(filePath, file.stored_name || file.name, file.mime_type || 'application/octet-stream', file.id)
-                .then(async (generatedPreview) => {
-                    if (!generatedPreview) return;
-                    const generatedPreviewName = path.basename(generatedPreview);
-                    await query('UPDATE files SET preview_path = $1, updated_at = NOW() WHERE id = $2', [generatedPreviewName, file.id]);
-                    console.log(`[Preview] 🎞️ Lazy video preview cached for ${file.id}: ${generatedPreviewName}`);
-                })
-                .catch((previewError) => console.error('懒生成视频预览失败:', previewError));
+            return generated;
+        };
+        // 首次请求视频时直接返回原始流，避免等待转码。HEAD 不启动媒体任务。
+        if (req.method !== 'HEAD' && file.type === 'image') {
+            const preview = await generate().catch(error => {
+                console.error('懒生成图片预览失败:', error);
+                return null;
+            });
+            if (preview) {
+                await serveLocalMedia(req, res, preview, 'image/webp', { cacheControl: derivativeCacheControl(res) });
+                return;
+            }
+        } else if (req.method !== 'HEAD' && file.type === 'video') {
+            void generate().catch(error => console.error('懒生成视频预览失败:', error));
         }
-
-        const servedPath = preferredPreviewPath && fs.existsSync(preferredPreviewPath) ? preferredPreviewPath : filePath;
-        const servedMime = preferredPreviewPath && servedPath === preferredPreviewPath
-            ? (file.type === 'video' ? 'video/mp4' : 'image/webp')
-            : (file.mime_type || 'application/octet-stream');
-
-        await serveLocalPathWithRange(
-            req,
-            res,
-            servedPath,
-            servedMime,
-            'public, max-age=86400',
-            `"${file.id}-${file.updated_at}-${previewPath || 'original'}"`
-        );
+        await serveLocalMedia(req, res, filePath, file.mime_type, { name: file.name });
     } catch (error) {
-        console.error('预览文件失败:', error);
         sendMediaError(res, error);
     }
 });
@@ -555,39 +433,19 @@ router.get('/:id([0-9a-fA-F-]{36})/original', async (req: Request, res: Response
         if (!file) return res.status(404).json({ error: '文件不存在' });
 
         if (CLOUD_SOURCES.has(file.source)) {
-            try {
-                const { storageManager } = await import('../services/storage.js');
-                const provider = storageManager.getProvider(`${file.source}:${file.storage_account_id}`);
-                const url = await provider.getPreviewUrl(file.path);
-                if (url) {
-                    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-                    return res.redirect(url);
-                }
-
-                await serveCloudMediaStream(
-                    req,
-                    res,
-                    provider,
-                    file.path,
-                    file.mime_type || 'application/octet-stream',
-                );
-                return;
-            } catch (error) {
-                console.error('获取原始文件失败:', error);
-                return sendMediaError(res, error);
-            }
+            await serveCloudMedia(req, res, file, 'original');
+            return;
         }
 
         const filePath = await getSafeLocalFilePath(file);
-        if (!fs.existsSync(filePath)) return res.status(404).json({ error: '文件不存在于服务器' });
-        await serveLocalPathWithRange(req, res, filePath, file.mime_type || 'application/octet-stream', 'public, max-age=86400', `"${file.id}-${file.updated_at}-original"`);
+        if (!filePath) return res.status(404).json({ error: '文件不存在于服务器' });
+        await serveLocalMedia(req, res, filePath, file.mime_type, { name: file.name });
     } catch (error) {
-        console.error('获取原始文件失败:', error);
         sendMediaError(res, error);
     }
 });
 
-// 获取下载链接 (用于前端直接通过浏览器下载，不经过后端流式传输)
+// 获取云盘直链或后端签名下载链接
 router.get('/:id([0-9a-fA-F-]{36})/download-url', async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
@@ -597,35 +455,19 @@ router.get('/:id([0-9a-fA-F-]{36})/download-url', async (req: Request, res: Resp
             return res.status(404).json({ error: '文件不存在' });
         }
 
-        // 1. 云存储文件：获取临时下载链接
         if (CLOUD_SOURCES.has(file.source)) {
-            try {
-                const { storageManager } = await import('../services/storage.js');
-                const provider = storageManager.getProvider(`${file.source}:${file.storage_account_id}`);
-                const url = await provider.getPreviewUrl(file.path);
-                if (url) {
-                    return res.json({ url });
-                } else {
-                    // 如果不支持直链，还是返回 API 代理下载 URL
-                    const signedUrl = getSignedUrl(file.id, 'download', 3600, res.locals.readStorage);
-                    return res.json({ url: signedUrl, isRelative: true });
-                }
-            } catch (err) {
-                console.error(`获取 ${file.source} 下载链接失败:`, err);
-                return res.status(500).json({ error: `无法获取 ${file.source} 下载链接` });
-            }
+            const { storageManager } = await import('../services/storage.js');
+            const provider = storageManager.getProvider(`${file.source}:${file.storage_account_id}`);
+            const url = await directMediaUrl(req, provider, file);
+            if (url) return res.json({ url });
         }
 
-        // 2. 本地文件：生成带签名的 URL，指向现有的下载接口
-        // 签名有效期 1 小时
-        const signedUrl = getSignedUrl(file.id, 'download', 3600, res.locals.readStorage);
-        // 注意：getSignedUrl 返回的是相对路径 /api/files/..., 前端需要拼接 API_BASE
-        // 这里直接返回相对路径，前端处理拼接
+        // 本地文件和需要代理的云盘文件使用一小时有效的签名链接。
+        const signedUrl = getSignedUrl(file.id, 'download', undefined, file.storage_account_id ?? 'local');
         return res.json({ url: signedUrl, isRelative: true });
 
     } catch (error) {
-        console.error('获取下载链接失败:', error);
-        res.status(500).json({ error: '获取下载链接失败' });
+        sendMediaError(res, error);
     }
 });
 
@@ -633,53 +475,17 @@ router.get('/:id([0-9a-fA-F-]{36})/download-url', async (req: Request, res: Resp
 router.get('/:id([0-9a-fA-F-]{36})/download', async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
-        console.log(`[Download] Starting download for ID: ${id}`);
-
         const file = await getReadFileById(id, res.locals.readStorage);
-
-        if (!file) {
-            return res.status(404).json({ error: '文件不存在' });
-        }
-
-        // 处理云存储文件 (如果直接访问此接口，仍然尝试重定向或流式传输)
+        if (!file) return res.status(404).json({ error: '文件不存在' });
         if (CLOUD_SOURCES.has(file.source)) {
-            try {
-                const { storageManager } = await import('../services/storage.js');
-                const provider = storageManager.getProvider(`${file.source}:${file.storage_account_id}`);
-                const url = await provider.getPreviewUrl(file.path);
-
-                if (url) {
-                    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-                    return res.redirect(url);
-                } else {
-                    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(file.name)}"`);
-                    await serveCloudMediaStream(req, res, provider, file.path, file.mime_type || 'application/octet-stream');
-                    return;
-                }
-            } catch (err) {
-                console.error(`获取 ${file.source} 下载链接/流失败:`, err);
-                return sendMediaError(res, err);
-            }
+            await serveCloudMedia(req, res, file, 'download');
+            return;
         }
 
-        // 使用数据库中存储的完整路径（支持文件夹内的文件）
         const filePath = await getSafeLocalFilePath(file);
-        console.log(`[Download] Serving local file: ${filePath}`);
-
-        if (!fs.existsSync(filePath)) {
-            console.log(`[Download] File system path not found: ${filePath}`);
-            return res.status(404).json({ error: '文件不存在于服务器' });
-        }
-
-        // 如果是通过签名 URL 访问的，设置 Content-Disposition 强制下载
-        res.download(filePath, file.name, (err) => {
-            if (err) {
-                console.error('[Download] Send file error:', err);
-                sendMediaError(res, err);
-            }
-        });
+        if (!filePath) return res.status(404).json({ error: '文件不存在于服务器' });
+        await serveLocalMedia(req, res, filePath, file.mime_type, { name: file.name, download: true });
     } catch (error) {
-        console.error('下载文件失败:', error);
         sendMediaError(res, error);
     }
 });
@@ -700,15 +506,14 @@ router.get('/:id([0-9a-fA-F-]{36})/thumbnail', async (req: Request, res: Respons
             return res.status(404).json({ error: '无缩略图' });
         }
 
-        const thumbPath = path.join(THUMBNAIL_DIR, path.basename(file.thumbnail_path));
+        const thumbPath = await existingMediaPath(THUMBNAIL_DIR, path.join(THUMBNAIL_DIR, path.basename(file.thumbnail_path)));
 
-        if (!fs.existsSync(thumbPath)) {
+        if (!thumbPath) {
             return res.status(404).json({ error: '缩略图文件不存在' });
         }
 
-        await serveLocalPathWithRange(req, res, thumbPath, 'image/webp', 'public, max-age=604800');
+        await serveLocalMedia(req, res, thumbPath, 'image/webp', { cacheControl: derivativeCacheControl(res) });
     } catch (error) {
-        console.error('获取缩略图失败:', error);
         sendMediaError(res, error);
     }
 });
@@ -769,19 +574,10 @@ router.delete('/:id([0-9a-fA-F-]{36})', async (req: Request, res: Response) => {
     }
 });
 
-// 辅助函数：格式化文件大小
-function formatFileSize(bytes: number): string {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-}
-
-// 辅助函数：格式化相对时间
+// 保留旧客户端使用的中文日期。新版界面按用户语言格式化 created_at。
+const fileDateFormatter = new Intl.DateTimeFormat('zh-CN');
 function formatRelativeTime(date: Date): string {
-    const now = new Date();
-    const diff = now.getTime() - new Date(date).getTime();
+    const diff = Date.now() - date.getTime();
     const seconds = Math.floor(diff / 1000);
     const minutes = Math.floor(seconds / 60);
     const hours = Math.floor(minutes / 60);
@@ -791,7 +587,7 @@ function formatRelativeTime(date: Date): string {
     if (minutes < 60) return `${minutes} 分钟前`;
     if (hours < 24) return `${hours} 小时前`;
     if (days < 7) return `${days} 天前`;
-    return new Date(date).toLocaleDateString('zh-CN');
+    return fileDateFormatter.format(date);
 }
 
 // 重命名文件
@@ -804,16 +600,16 @@ router.patch('/:id([0-9a-fA-F-]{36})/rename', async (req: Request, res: Response
             return res.status(400).json({ error: '文件名不能为空' });
         }
 
-        const trimmedName = name.trim();
-
-        // 检查非法字符
-        if (/[\/\\:*?"<>|]/.test(trimmedName)) {
-            return res.status(400).json({ error: '文件名包含非法字符' });
+        let trimmedName: string;
+        try {
+            trimmedName = normalizeFileName(name);
+        } catch (error) {
+            if (!(error instanceof FileOperationError)) throw error;
+            return res.status(400).json({ error: '文件名无效或包含非法字符' });
         }
 
         const file = await getScopedFileById(id);
-
-        if (!file) {
+        if (!file || file.name === '.folder') {
             return res.status(404).json({ error: '文件不存在' });
         }
         // 检查后缀是否一致
@@ -868,7 +664,7 @@ router.patch('/:id([0-9a-fA-F-]{36})/move', async (req: Request, res: Response) 
 
         const file = await getScopedFileById(id);
 
-        if (!file) {
+        if (!file || file.name === '.folder') {
             return res.status(404).json({ error: '文件不存在' });
         }
         await updateScopedFileById(id, 'folder = $1, updated_at = NOW()', [trimmedFolder]);
@@ -927,7 +723,7 @@ router.post('/:id([0-9a-fA-F-]{36})/share', async (req: Request, res: Response) 
 // 获取收藏的文件
 router.get('/favorites', async (req: Request, res: Response) => {
     try {
-        const page = await queryFilesPage({ ...req.query, favorite: 'true' } as Record<string, unknown>);
+        const page = await queryFilesPage({ ...req.query, favorite: 'true' }, res.locals.readStorage);
         if (shouldReturnPagedEnvelope(req)) {
             return res.json(page);
         }
@@ -943,19 +739,15 @@ router.post('/:id([0-9a-fA-F-]{36})/favorite', async (req: Request, res: Respons
     try {
         const { id } = req.params;
 
-        // 检查文件是否存在，并限定当前存储源
-        const file = await getScopedFileById(id);
-        if (!file) {
-            return res.status(404).json({ error: '文件不存在' });
-        }
-
-        const currentFavorite = file.is_favorite;
-        const newFavorite = !currentFavorite;
-
-        // 更新收藏状态
-        await updateScopedFileById(id, 'is_favorite = $1, updated_at = NOW()', [newFavorite]);
-
-        res.json({ success: true, isFavorite: newFavorite });
+        const scope = await getCurrentStorageScope();
+        const result = await query(
+            `UPDATE files SET is_favorite = NOT COALESCE(is_favorite, FALSE), updated_at = NOW()
+             WHERE ${scope.clause} AND id = ${nextParam(scope, 1)} AND name <> '.folder'
+             RETURNING is_favorite`,
+            [...scope.params, id],
+        );
+        if (!result.rows.length) return res.status(404).json({ error: '文件不存在' });
+        res.json({ success: true, isFavorite: result.rows[0].is_favorite });
     } catch (error) {
         console.error('切换收藏状态失败:', error);
         res.status(500).json({ error: '切换收藏状态失败' });

@@ -54,7 +54,7 @@ export async function authenticateMcpToken(token: string): Promise<McpPrincipal>
     return principal(result.rows[0]);
 }
 
-export async function resolveMcpTarget(client: McpPrincipal, storageId: string, permission: McpPermission): Promise<McpContext> {
+export async function resolveMcpTarget(client: Pick<McpPrincipal, 'id'>, storageId: string, permission: McpPermission): Promise<McpContext> {
     const current = await getMcpPrincipal(client.id);
     if (!current.permissions.includes(permission)) throw new McpError('FORBIDDEN', `Required permission: ${permission}`);
     if (!current.storageIds.includes(storageId)) throw new McpError('FORBIDDEN', 'This storage account is outside the client grant.');

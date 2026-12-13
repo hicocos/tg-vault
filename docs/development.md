@@ -18,7 +18,7 @@
 
 - Node.js 24 与 npm；两端分别使用自己的锁文件。
 - PostgreSQL 16；生成或检查 schema 时还需要相同主版本的 `pg_dump`。
-- ffmpeg：运行视频缩略图和转码功能时需要。
+- 视频缩略图和转码需要支持 `fd` 输入协议的 FFmpeg 和 ffprobe。可分别运行 `ffmpeg -hide_banner -protocols` 和 `ffprobe -hide_banner -protocols`，确认输入列表包含 `fd`。
 - 原生 npm 依赖缺少预编译包时，需要 Python 3、make 和 C/C++ 编译器。
 
 从开发副本根目录安装依赖：

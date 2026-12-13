@@ -1,8 +1,9 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { query } from '../db/index.js';
 import { generateMediaPreview, generateThumbnail, getImageDimensions } from '../utils/thumbnail.js';
 import { mediaConcurrency } from '../utils/mediaControl.js';
+import { resolveStorageFile, safeUnlink, UnsafeLocalPathError } from '../utils/localPath.js';
+import { isUuid } from '../utils/typeGuards.js';
 
 export type MediaDerivativeStatus = 'queued' | 'processing' | 'ready' | 'failed' | 'not_required';
 
@@ -28,6 +29,22 @@ const timeoutMs = Math.max(10_000, Number.parseInt(process.env.MEDIA_DERIVATIVE_
 const queue: MediaDerivativeJob[] = [];
 const queuedIds = new Set<string>();
 let active = 0;
+
+// 重启后会从索引恢复任务。清理标记只适用于各上传入口创建的暂存文件。
+const uploadRoot = path.resolve(process.env.UPLOAD_DIR || './data/uploads');
+const chunkRoot = path.resolve(process.env.CHUNK_DIR || './data/chunks');
+const tempRoot = path.resolve('data/temp');
+
+function derivativeSourceRoot(job: MediaDerivativeJob): string {
+    if (!job.cleanupSource) return uploadRoot;
+    const source = path.resolve(job.sourcePath);
+    const { dir, name, ext } = path.parse(source);
+    if (dir === tempRoot && isUuid(name)) return tempRoot;
+    if (dir === uploadRoot && ext === '.merged' && isUuid(name)) return uploadRoot;
+    if (source === path.join(chunkRoot, 'mcp', `${job.fileId}.upload`)
+        || source === path.join(chunkRoot, 'qbittorrent-media', job.fileId)) return chunkRoot;
+    throw new UnsafeLocalPathError();
+}
 
 /** Abort the underlying work at its deadline; do not release until it settles. */
 async function settleWithDeadline<T>(work: (signal: AbortSignal) => Promise<T>, label: string): Promise<T> {
@@ -59,15 +76,19 @@ async function processJob(job: MediaDerivativeJob): Promise<void> {
     );
     if (!claimed.rowCount) return;
 
+    let cleanupRoot: string | undefined;
     try {
+        const root = derivativeSourceRoot(job);
+        const source = await resolveStorageFile(root, job.sourcePath);
+        if (job.cleanupSource) cleanupRoot = root;
         const thumbnail = requiredResult(
-            await settleWithDeadline(signal => generateThumbnail(job.sourcePath, job.storedName, job.mimeType, signal), '缩略图生成'),
+            await settleWithDeadline(signal => generateThumbnail(source, job.storedName, job.mimeType, signal), '缩略图生成'),
             '缩略图',
         );
-        const dimensions = await settleWithDeadline(signal => getImageDimensions(job.sourcePath, job.mimeType, signal), '媒体尺寸读取');
+        const dimensions = await settleWithDeadline(signal => getImageDimensions(source, job.mimeType, signal), '媒体尺寸读取');
         if (!(dimensions.width > 0 && dimensions.height > 0)) throw new Error('媒体尺寸无效');
         const preview = await settleWithDeadline(
-            signal => generateMediaPreview(job.sourcePath, job.storedName, job.mimeType, job.fileId, signal), '预览生成',
+            signal => generateMediaPreview(source, job.storedName, job.mimeType, job.fileId, signal), '预览生成',
         );
 
         await query(
@@ -90,7 +111,9 @@ async function processJob(job: MediaDerivativeJob): Promise<void> {
         ).catch(() => undefined);
         console.error(`[MediaDerivatives] ${job.fileId} 处理失败:`, error);
     } finally {
-        if (job.cleanupSource) await fs.rm(job.sourcePath, { force: true }).catch(() => undefined);
+        if (cleanupRoot) await safeUnlink(job.sourcePath, cleanupRoot).catch(error => {
+            console.warn(`[MediaDerivatives] ${job.fileId} 清理暂存文件失败:`, error);
+        });
     }
 }
 

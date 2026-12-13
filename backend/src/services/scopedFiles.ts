@@ -141,10 +141,7 @@ export async function deleteTargetFile(target: StorageTargetSnapshot, id: string
                 console.error(JSON.stringify({ event: 'file.deletion_failed', diagnosticId, stage,
                     code: typeof code === 'string' && /^[A-Za-z0-9_]{1,60}$/.test(code) ? code : undefined }));
             },
-            // Logical folder markers have no separately uploaded object. Deleting a
-            // WebDAV collection here would also delete unconfirmed descendants.
-            removePhysicalFile: file.name === '.folder' && file.mime_type === 'application/x-directory'
-                ? async () => undefined : removePhysicalFile,
+            removePhysicalFile,
             deleteIndex: async fileId => {
             const result = await query(`DELETE FROM files WHERE ${scope.clause} AND id = ${nextParam(scope, 1)}::uuid`, [...scope.params, fileId]);
             return result.rowCount === 1;

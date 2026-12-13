@@ -43,10 +43,10 @@ export async function generateThumbnail(
             }
             const screenshot = async (seconds: number) => {
                 await runMediaProcess(process.env.FFMPEG_PATH || 'ffmpeg', [
-                    '-ss', String(seconds), ...ffmpegInputArgs(source), '-map', '0:v:0',
+                    '-ss', String(seconds), ...ffmpegInputArgs(), '-map', '0:v:0',
                     '-frames:v', '1', '-an', '-vf', 'scale=400:300:force_original_aspect_ratio=decrease',
                     '-threads', String(mediaThreads), '-c:v', 'libwebp', '-quality', '80', thumbPath,
-                ], { timeoutMs: mediaThumbnailTimeoutMs, signal });
+                ], { inputPath: source, timeoutMs: mediaThumbnailTimeoutMs, signal });
                 if (!fs.existsSync(thumbPath) || fs.statSync(thumbPath).size === 0) throw new Error('Empty thumbnail output');
             };
             try {

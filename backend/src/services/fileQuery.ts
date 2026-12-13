@@ -121,7 +121,8 @@ export function decodeFileQueryCursor(
     if (!encoded) return null;
     try {
         const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Partial<FileQueryCursor>;
-        if (parsed.sort !== sort || parsed.direction !== direction || typeof parsed.value !== 'string' || !UUID_PATTERN.test(parsed.id || '')) {
+        if (parsed.sort !== sort || parsed.direction !== direction || typeof parsed.value !== 'string'
+            || typeof parsed.id !== 'string' || !UUID_PATTERN.test(parsed.id)) {
             return null;
         }
         if (sort === 'date' && Number.isNaN(Date.parse(parsed.value))) return null;
@@ -216,19 +217,34 @@ LIMIT $${params.length}`,
     };
 }
 
-export function buildFolderAggregationQuery(scope: FileQueryScope, options: NormalizedFileQuery): BuiltQuery {
+export function buildFolderAggregationQuery(
+    scope: FileQueryScope,
+    options: NormalizedFileQuery,
+    view: 'full' | 'children' | 'paths' | 'summary' = 'full',
+): BuiltQuery {
     const where: string[] = ['folder IS NOT NULL'];
     const params: unknown[] = [];
     addScope(scope, where, params);
-    addFilters({ ...options, folder: undefined }, where, params, '', false);
+    addFilters(options, where, params, '', false);
+    if (view === 'paths') {
+        return { text: `SELECT DISTINCT folder FROM files WHERE ${where.join(' AND ')} ORDER BY folder`, params };
+    }
+
+    let childPath = "split_part(folder, '/', 1)";
+    if (view === 'children' && options.folder) {
+        const prefix = `$${params.push(options.folder + '/')}::text`;
+        where.push(`starts_with(folder, ${prefix})`);
+        childPath = `${prefix} || split_part(substr(folder, length(${prefix}) + 1), '/', 1)`;
+    }
 
     const direction = options.direction.toUpperCase();
     const order = options.sort === 'name'
         ? `folder ${direction}`
         : `latest_at ${direction}, folder ${direction}`;
 
-    return {
-        text: `WITH filtered AS (
+    // Let PostgreSQL use the storage + folder + date index for each cover.
+    // Materializing filtered would rescan the entire result once per folder.
+    const groups = `WITH filtered AS NOT MATERIALIZED (
     SELECT * FROM files WHERE ${where.join(' AND ')}
 ), grouped AS (
     SELECT
@@ -239,18 +255,42 @@ export function buildFolderAggregationQuery(scope: FileQueryScope, options: Norm
         BOOL_AND(is_favorite)::boolean AS is_favorite
     FROM filtered
     GROUP BY folder
-)
-SELECT grouped.*, cover.id AS cover_id, cover.name AS cover_name, cover.type AS cover_type,
-       cover.mime_type AS cover_mime_type, cover.thumbnail_path AS cover_thumbnail_path,
-       cover.preview_path AS cover_preview_path, cover.created_at AS cover_created_at
-FROM grouped
+) `;
+    if (view === 'summary') return { text: `${groups}SELECT * FROM grouped ORDER BY ${order}`, params };
+
+    const coverJoin = `
 LEFT JOIN LATERAL (
     SELECT id, name, type, mime_type, thumbnail_path, preview_path, created_at
     FROM filtered candidate
     WHERE candidate.folder = grouped.folder AND candidate.name <> '.folder'
     ORDER BY candidate.created_at DESC, candidate.id DESC
     LIMIT 1
-) cover ON TRUE
+) cover ON TRUE`;
+    const coverFields = `cover.name AS cover_name, cover.type AS cover_type,
+       cover.mime_type AS cover_mime_type, cover.thumbnail_path AS cover_thumbnail_path,
+       cover.preview_path AS cover_preview_path, cover.created_at AS cover_created_at`;
+    if (view === 'children') {
+        // Roll up exact paths only after choosing one real file per path. An
+        // empty directory marker can affect the date, but never becomes a cover.
+        return {
+            text: `${groups}, children AS (
+    SELECT ${childPath} AS child,
+           SUM(file_count)::int AS file_count, SUM(total_size_bytes)::bigint AS total_size_bytes,
+           MAX(latest_at) AS latest_at, BOOL_AND(is_favorite) AS is_favorite,
+           (ARRAY_AGG(cover.id ORDER BY cover.created_at DESC, cover.id DESC)
+               FILTER (WHERE cover.id IS NOT NULL))[1] AS cover_id
+    FROM grouped${coverJoin}
+    GROUP BY child
+)
+SELECT child AS folder, file_count, total_size_bytes, latest_at, children.is_favorite, cover_id, ${coverFields}
+FROM children LEFT JOIN files cover ON cover.id = children.cover_id
+ORDER BY ${order}`,
+            params,
+        };
+    }
+    return {
+        text: `${groups}SELECT grouped.*, cover.id AS cover_id, ${coverFields}
+FROM grouped${coverJoin}
 ORDER BY ${order}`,
         params,
     };
