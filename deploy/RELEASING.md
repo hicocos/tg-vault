@@ -17,10 +17,11 @@
 | `.github/workflows/docker-publish.yml` | CI、候选构建、双架构验收、最终发布依赖图 |
 | `.github/workflows/release-recover.yml` | 共用发布锁的恢复与稳定渠道回滚入口 |
 | `.github/workflows/release-verify.yml` | 对当前已公开镜像进行双架构隔离验收，无发布写入 |
+| `.github/actions/release-channel/action.yml` | 在同一发布锁内准备操作、暂存恢复信息并完成发布 |
 | `.github/scripts/release-plan.py` | 固定 tag/commit、检查版本和锁文件、绑定构建 artifact |
 | `.github/scripts/check-images.py` | 校验 index、真实平台、子镜像 config digest 和 OCI labels |
 | `.github/scripts/smoke-release.sh` | 使用临时网络、卷、空数据库运行镜像配对验收 |
-| `.github/scripts/publish-release.py` | 持久 journal、晋级、最后发布、失败补偿与恢复 |
+| `.github/scripts/publish-release.py` | 核对恢复信息、晋级镜像、公开版本、处理失败与恢复 |
 | `deploy/release-manifest.py` | 安装器清单解析、镜像验证和两个 pins 的原子落盘 |
 | `deploy/release-bootstrap.json` | 仅供已有 `v3.1.0` 过渡使用的明确镜像配对 |
 
@@ -33,13 +34,13 @@
 | push `main` / `master` | 质量检查、前后端镜像构建与双架构配对验收 | 无 |
 | pull request | 同上，不推送候选镜像 | 无 |
 | 手动 `operation=validate` | 检查所选源码 | 无 |
-| push `vX.Y.Z` | 全部门禁成功后发布稳定版本 | 候选 job 仅 packages:write；最终 job 才有 contents:write |
+| push `vX.Y.Z` | 全部门禁成功后发布稳定版本 | 候选任务仅需 packages:write，最终发布另需 contents:write 和 actions:write |
 | main 上手动 `operation=release` | 发布指定的现有稳定 tag | 同上 |
-| main 上手动 retry-publish / recover / rollback | 用已验收产物重试发布、恢复已记录事务或回退稳定渠道 | 与最终发布相同，另需 actions:read 读取原运行记录与产物 |
+| main 上手动 retry-publish / recover / rollback | 用已验收产物重试发布、恢复中断的操作或回退稳定渠道 | 与最终发布相同 |
 
 仅支持严格的稳定版本 `vX.Y.Z`。`v3.2.0-rc.1`、带 build metadata 的 tag、前导零等均拒绝进入稳定渠道。Fork 的 tag 不允许写入上游。
 
-手动 release 必须从 `main` 工作流发起，tag 对应提交必须位于 `main` 的历史上。构建和晋级使用 tag 解析出的完整 SHA。镜像验收脚本固定在触发工作流时的提交，按本次清单中的 digest 检查镜像。这样修复验收脚本后可从 `main` 重新发起发布，无需移动 tag。晋级前和公开前再次核对远端 tag 未被移动。
+手动 release 必须从 `main` 工作流发起，tag 对应提交必须位于 `main` 的历史上。镜像和更新日志取自 tag 解析出的完整 SHA。镜像验收和发布脚本使用触发工作流时的提交，按本次清单中的 digest 检查镜像。这样修复脚本后可从 `main` 重新发起发布，无需移动 tag。晋级前和公开前再次核对远端 tag 未被移动。
 
 顶层权限是 `contents:read`。PR 和普通 CI 无 package 写权限；checkout 不持久化凭据；Actions 固定完整 commit SHA；Node 固定 `24.22.3`，runner 使用 Ubuntu 24.04。SBOM 使用该 Node 工具链内的 `npm sbom`，不临时下载未指定版本的 npx 包。
 
@@ -133,18 +134,13 @@ API 失联、清单丢失、镜像拉取失败或配对错误默认停止。显�
 
 仅当 latest 恰为已公开的 `v3.1.0` 且没有清单资产时使用它；仍须检查远端 tag 与实际镜像。其他版本缺清单、清单损坏或下载失败都不回退。该记录不修改历史 Release、tag 或镜像，也不代表历史镜像包含后续 main 的修复。首次新版发布后默认自动改用新 Release 清单。
 
-## 失败处理与持久恢复
+## 失败处理与恢复
 
 发布、恢复、回滚共用 `tg-vault-release-production` concurrency group，`cancel-in-progress:false`。候选构建可以并行；正式标签和稳定指针的修改串行化。默认 concurrency 只保留一个 pending job，新的等待任务可能取代旧等待任务；运行中的事务不被新任务取消。不要假设执行顺序等于版本顺序。
 
-每次正式修改前创建专用、永不公开的 draft journal：
+GitHub Releases 只用于实际版本。发布和回滚在首次写入正式镜像标签前，把目标清单、变更前后的摘要、原稳定版 ID 和运行标识写入临时 Actions 产物 `tg-vault-pending-release`。脚本读回并核对来源、摘要和本次运行的快照后才会修改渠道。快照只含发布元数据，不含凭据或部署环境配置。
 
-```text
-publish-journal-<run_id>-<attempt>
-rollback-journal-<run_id>-<attempt>
-```
-
-`release-journal.json` 记录目标 manifest、原/目标 digest、原 latest Release ID，以及操作身份。该资产上传并读回成功后才写正式镜像。结束时追加 `release-journal-resolved.json`。不 clobber 初始 journal，避免删除旧记录和上传新记录之间的缺口。新发布和回滚发现未解决 journal 就停止。
+发布、回滚或故障补偿完成后，脚本按 ID 删除该临时产物并确认清理结果。只有最终发布和恢复任务需要 `actions:write` 来执行[产物清理](https://docs.github.com/en/rest/actions/artifacts#delete-an-artifact)。中断后如有未完成的快照，新发布和回滚会停止。请在仓库的 Actions 产物保留期内恢复，避免删除对应运行或快照。
 
 | 失败位置 | 行为 |
 | --- | --- |
@@ -152,21 +148,21 @@ rollback-journal-<run_id>-<attempt>
 | draft 或附件准备 | Release 保持 draft；正式标签尚未改变 |
 | 晋级中途、第二个组件失败 | 在同一锁内恢复原有浮动标签和 latest selector，读回确认 |
 | 发布 API 超时 | 先查询远端是否已公开；已公开则向前完成，不盲目撤回 |
-| 完成标记写入失败 | 保留未解决 journal，阻止后续发布，恢复入口核对真实状态 |
-| runner 硬杀、取消、全局网络故障 | 不假设 trap/always 能执行；依靠持久 journal 恢复 |
+| 临时产物清理失败 | 保持已完成的发布，通过恢复入口核对实际状态并清理 |
+| runner 被终止、取消、全局网络故障 | 用 Actions 中的快照核对实际状态并恢复 |
 
-已创建的完整版本/SHA 标签不删除或重写。原先不存在的新 major/minor 别名可能保留为未公开残留，journal 会记录；不通过 DELETE digest 清理，因为同一 manifest 可能被其他标签引用。旧稳定 Release 和安装器选择点保留。
+已创建的完整版本/SHA 标签不删除或重写。原先不存在的新 major/minor 别名可能保留，恢复结果会列出这些标签。由于同一 manifest 可能被其他标签引用，脚本不会删除 digest。旧稳定 Release 和安装器选择点保留。
 
-恢复例子：
+恢复时使用中断操作的目标版本号。
 
 ```bash
 gh workflow run release-recover.yml --ref main \
-  -f operation=recover -f tag=publish-journal-123456789-1
+  -f operation=recover -f tag=vX.Y.Z
 ```
 
-也可使用待发布的 `vX.Y.Z` 定位唯一未解决 journal。若已解决、存在多个匹配、原指针被其他路径修改，脚本失败并要求检查记录，不猜测覆盖。
+没有可用快照、存在多个快照、目标版本不符或原指针被其他路径修改时，脚本会停止。若快照已经过期，先人工核对公开版本及两端的镜像摘要。
 
-若质量检查、两个候选镜像、清单和双架构验收都已通过，只有 `publish` 阶段失败，可在处理完未解决的 journal 后，使用原发布运行的 ID 重试发布。
+若质量检查、两个候选镜像、清单和双架构验收都已通过，只有 `publish` 阶段失败，可在处理完中断的操作后，使用原发布运行的 ID 重试发布。
 
 ```bash
 gh workflow run release-recover.yml --ref main \
@@ -238,10 +234,11 @@ bash .github/scripts/smoke-release.sh /绝对路径/release-manifest.json linux/
 | tag 在排队或构建期间被移动 | prepare 或最终发布失败 |
 | 旧版本 job 晚于新版本完成 | SemVer 检查阻止倒退 |
 | 已存在同版本镜像但 digest 不同 | 不覆盖，失败退出 |
-| 第二个 latest 写入失败 | 原浮动标签恢复、Release 未公开，journal 记录补偿 |
+| 第二个 latest 写入失败 | 原浮动标签恢复、Release 未公开，补偿完成后清理快照 |
 | API 写成功但客户端丢失响应 | 读回确认；不重复误补偿 |
-| runner 在任意正式写入后被杀死 | 未解决 journal 阻塞下一发布，recover 可核对恢复 |
-| 发布已公开但完成标记未落盘 | recover 向前完成，不撤回公开镜像 |
+| runner 在任意正式写入后被终止 | 未处理的快照阻止下一发布，recover 可核对恢复 |
+| 发布已公开但快照尚未清理 | recover 向前完成并清理快照，保留公开镜像 |
+| 重复发布已公开且清单相同的版本 | 不创建新的 Release 或恢复快照 |
 | 安装时 latest 指针变化 | 始终使用第一次解析的同一份 manifest |
 | 清单、拉取或版本检查失败 | 不停旧服务，不源码兜底，不写新 pins |
 | 健康失败或原子写入失败 | 两个旧 pins 不会只更新一端；迁移后不盲目启动旧应用 |

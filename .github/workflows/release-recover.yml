@@ -5,7 +5,7 @@ name: Recover or roll back release channel
   workflow_dispatch:
     inputs:
       operation:
-        description: Retry a verified publication, recover a journal, or roll back the stable channel
+        description: Retry a verified publication, recover an interrupted release, or roll back the stable channel
         required: true
         type: choice
         options:
@@ -13,7 +13,7 @@ name: Recover or roll back release channel
         - retry-publish
         - rollback
       tag:
-        description: Stable version tag, or journal tag for recover
+        description: Stable version tag (vX.Y.Z)
         required: true
         type: string
       run_id:
@@ -34,7 +34,7 @@ jobs:
       group: tg-vault-release-production
       cancel-in-progress: false
     permissions:
-      actions: read
+      actions: write
       contents: write
       packages: write
     steps:
@@ -50,17 +50,8 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ github.token }}
     - name: Recover or roll back under the same publication lock
-      env:
-        GH_TOKEN: ${{ github.token }}
-        OPERATION: ${{ inputs.operation }}
-        TARGET_TAG: ${{ inputs.tag }}
-        RELEASE_RUN: ${{ inputs.run_id }}
-      run: |
-        case "$OPERATION" in
-          retry-publish)
-            python3 .github/scripts/publish-release.py retry-publish --tag "$TARGET_TAG" --run-id "$RELEASE_RUN"
-            exit 0 ;;
-          recover|rollback) ;;
-          *) echo 'Unknown operation' >&2; exit 2 ;;
-        esac
-        python3 .github/scripts/publish-release.py "$OPERATION" --tag "$TARGET_TAG"
+      uses: ./.github/actions/release-channel
+      with:
+        operation: ${{ inputs.operation }}
+        tag: ${{ inputs.tag }}
+        run_id: ${{ inputs.run_id }}

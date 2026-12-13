@@ -1,0 +1,48 @@
+name: Update the TG Vault release channel
+description: Prepare a version, verify temporary Actions state and finalize the stable channel.
+inputs:
+  operation:
+    description: publish, retry-publish, recover or rollback
+    required: true
+  tag:
+    description: Stable version for a recovery operation
+    required: false
+  run_id:
+    description: Original failed run for retry-publish
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Prepare the change or reconcile an interrupted release
+      id: prepare
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        OPERATION: ${{ inputs.operation }}
+        TARGET_TAG: ${{ inputs.tag }}
+        RELEASE_RUN: ${{ inputs.run_id }}
+      run: |
+        case "$OPERATION" in
+          publish)
+            python3 .github/scripts/publish-release.py publish --manifest release-assets/release-manifest.json --assets-dir release-assets ;;
+          retry-publish)
+            python3 .github/scripts/publish-release.py retry-publish --tag "$TARGET_TAG" --run-id "$RELEASE_RUN" ;;
+          recover|rollback)
+            python3 .github/scripts/publish-release.py "$OPERATION" --tag "$TARGET_TAG" ;;
+          *) echo 'Unknown operation' >&2; exit 2 ;;
+        esac
+    - name: Save temporary recovery state in Actions
+      if: steps.prepare.outputs.prepared == 'true'
+      id: state
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: tg-vault-pending-release
+        path: ${{ runner.temp }}/release-state.json
+        if-no-files-found: error
+    - name: Verify the snapshot, update the channel and clear the temporary artifact
+      if: steps.prepare.outputs.prepared == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        STATE_ID: ${{ steps.state.outputs.artifact-id }}
+      run: python3 .github/scripts/publish-release.py commit --artifact-id "$STATE_ID"

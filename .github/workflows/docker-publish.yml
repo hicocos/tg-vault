@@ -326,12 +326,14 @@ jobs:
       group: tg-vault-release-production
       cancel-in-progress: false
     permissions:
+      actions: write
       contents: write
       packages: write
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
-        ref: ${{ needs.plan.outputs.sha }}
+        ref: ${{ github.sha }}
+        fetch-depth: 0
         persist-credentials: false
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
@@ -348,10 +350,9 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ github.token }}
     - name: Promote verified digests and publish Release last
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        python3 .github/scripts/publish-release.py publish --manifest release-assets/release-manifest.json --assets-dir release-assets
+      uses: ./.github/actions/release-channel
+      with:
+        operation: publish
   result:
     needs:
     - plan

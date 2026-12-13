@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from urllib.parse import quote
 
 
@@ -32,8 +34,8 @@ TAG_RE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}\Z")
 MANIFEST_NAME = "release-manifest.json"
-JOURNAL_NAME = "release-journal.json"
-RESOLVED_NAME = "release-journal-resolved.json"
+STATE_ARTIFACT = "tg-vault-pending-release"
+STATE_FILE = "release-state.json"
 SBOM_NAMES = ("backend-sbom.cdx.json", "frontend-sbom.cdx.json")
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -226,13 +228,13 @@ class GitHub:
         require(actual is not None, f"Asset upload/read-back failed for {name}: {error or 'mismatch'}")
 
     def draft(self, tag, body):
+        version_tuple(tag)
         release = self.by_tag(tag)
         if release:
             require(release["draft"], f"{tag} is already published")
             return release
         try:
-            # A release uses its pre-existing, verified tag. Internal journals
-            # stay drafts and never need a tag created at a historical commit.
+            # Only actual versions with a pre-existing, verified tag use Releases.
             created = self.api(self.endpoint("releases"), "POST", {
                 "tag_name": tag, "name": tag, "body": body, "draft": True, "prerelease": False,
             })
@@ -247,6 +249,52 @@ class GitHub:
                                         lambda r: r["draft"] and r["tag_name"] == tag)
         require(release is not None, f"Draft creation did not verify for {tag}")
         return release
+
+    def pending_artifact(self):
+        data = self.api(self.endpoint(f"actions/artifacts?name={STATE_ARTIFACT}&per_page=100"))
+        require(len(data["artifacts"]) == data["total_count"], "Incomplete list of pending releases")
+        pending = []
+        for artifact in data["artifacts"]:
+            source = artifact["workflow_run"]
+            if artifact["name"] != STATE_ARTIFACT or source["head_repository_id"] != source["repository_id"]:
+                continue
+            # Pull requests can upload artifacts too. Only the two upstream
+            # release workflows running from main or a stable tag own state.
+            run = self.api(self.endpoint(f"actions/runs/{int(source['id'])}"))
+            manual = run["event"] == "workflow_dispatch" and run["head_branch"] == "main"
+            tagged = run["event"] == "push" and TAG_RE.fullmatch(run["head_branch"] or "")
+            if not ((run["path"] == ".github/workflows/docker-publish.yml" and (manual or tagged))
+                    or (run["path"] == ".github/workflows/release-recover.yml" and manual)):
+                continue
+            require(run["repository"]["full_name"] == run["head_repository"]["full_name"] == REPOSITORY
+                    and run["head_sha"] == source["head_sha"] and run["id"] == source["id"],
+                    "Release state origin mismatch")
+            require(not artifact["expired"], "Pending release state expired; inspect the stable channel")
+            pending.append(artifact)
+        require(len(pending) <= 1, "Multiple pending releases; inspect the workflow runs")
+        return pending[0] if pending else None
+
+    def state_bytes(self, artifact):
+        path = self.endpoint(f"actions/artifacts/{int(artifact['id'])}/zip")
+        raw = command(["gh", "api", path])
+        require("sha256:" + hashlib.sha256(raw).hexdigest() == artifact["digest"],
+                "Release state archive digest mismatch")
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            require(archive.namelist() == [STATE_FILE] and archive.getinfo(STATE_FILE).file_size <= 65536,
+                    "Unexpected release state archive")
+            return archive.read(STATE_FILE)
+
+    def clear_state(self, artifact_id):
+        path = self.endpoint(f"actions/artifacts/{int(artifact_id)}")
+        error = None
+        try:
+            self.api(path, "DELETE")
+        except ReleaseError as exc:
+            error = exc
+        # A lost response must not trigger compensation of a completed release.
+        cleared = self.read_after_write(lambda: self.pending_artifact() is None, bool)
+        require(cleared, f"Could not confirm removal of Actions artifact {artifact_id}: "
+                         f"{error or 'still visible'}; use recover with the version tag")
 
     def publish(self, release_id):
         # Visibility and latest selection are submitted in the same API operation.
@@ -348,16 +396,14 @@ class Publisher:
         self.gh = github or GitHub()
         self.registry = registry or Registry()
 
-    def read_journal(self, release):
-        raw = self.gh.asset(release, JOURNAL_NAME)
-        if raw is None:
-            return None
-        journal = json.loads(raw)
+    def read_journal(self, artifact):
+        journal = json.loads(self.gh.state_bytes(artifact))
         require(journal.get("schema_version") == 1 and journal.get("repository") == REPOSITORY,
                 "Unrecognized release journal; manual review required")
         require(journal.get("operation") in ("publish", "rollback"), "Invalid journal operation")
-        require(journal.get("control_release_id") == release["id"]
-                and journal.get("control_tag") == release["tag_name"], "Journal owner mismatch")
+        source = artifact["workflow_run"]
+        require(journal["run_id"] == str(source["id"]) and journal["workflow_sha"] == source["head_sha"]
+                and re.fullmatch(r"[1-9][0-9]*", journal["run_attempt"]), "Release state owner mismatch")
         validate_manifest(journal["manifest"])
         require(journal["target_tag"] == journal["manifest"]["tag"], "Journal target mismatch")
         require(type(journal["target_release_id"]) is int, "Invalid journal target release")
@@ -372,33 +418,12 @@ class Publisher:
                 require(change["before"] is not None, "A latest baseline is required")
         return journal
 
-    def is_resolved(self, release, journal):
-        raw = self.gh.asset(release, RESOLVED_NAME)
-        if raw is None:
-            return False
-        marker = json.loads(raw)
-        require(marker.get("journal_sha256") == hashlib.sha256(canonical(journal)).hexdigest()
-                and marker.get("outcome") in ("compensated", "rolled_back", "published"),
-                "Journal resolution marker is invalid")
-        return True
-
-    def pending(self):
-        result = []
-        for release in self.gh.releases():
-            if not release["draft"] and not release["tag_name"].startswith(
-                    ("publish-journal-", "rollback-journal-")):
-                continue
-            journal = self.read_journal(release)
-            require(journal is None or release["draft"],
-                    "Internal journal Release was published; restore its control policy manually")
-            if journal is not None and not self.is_resolved(release, journal):
-                result.append((release, journal))
-        return result
-
     def no_pending(self):
-        pending = self.pending()
-        require(not pending, "Unresolved release journal(s); run recover first: "
-                + ", ".join(r["tag_name"] for r, _ in pending))
+        artifact = self.gh.pending_artifact()
+        if artifact:
+            journal = self.read_journal(artifact)
+            raise ReleaseError(f"Unfinished release in run {journal['run_id']}; "
+                               f"run recover --tag {journal['target_tag']} first")
 
     def check_preflight(self, tag):
         version = version_tuple(tag)
@@ -426,7 +451,12 @@ class Publisher:
                  "after": manifest["images"][c]["digest"]}
                 for tag, mutable in tags for c in COMPONENTS]
 
-    def snapshot(self, manifest, operation, control, target):
+    def stage(self, manifest, operation, target):
+        run_id = os.environ["GITHUB_RUN_ID"]
+        attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+        revision = os.environ["GITHUB_SHA"]
+        require(re.fullmatch(r"[1-9][0-9]*", run_id) and re.fullmatch(r"[1-9][0-9]*", attempt)
+                and SHA_RE.fullmatch(revision), "Invalid release workflow identity")
         previous = self.gh.latest()
         require(previous is not None and not previous["draft"] and not previous["prerelease"],
                 "Existing stable Release baseline required; bootstrap a fresh repository explicitly")
@@ -438,14 +468,17 @@ class Publisher:
                         f"Refusing to overwrite immutable image tag {change['tag']}")
             if change["tag"] == "latest":
                 require(change["before"] is not None, "Both current latest images are required for recovery")
-        return {"schema_version": 1, "repository": REPOSITORY, "operation": operation,
-                "control_release_id": control["id"], "control_tag": control["tag_name"],
-                "target_release_id": target["id"], "target_tag": manifest["tag"],
-                "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-                "run_id": os.environ.get("GITHUB_RUN_ID", "local"),
-                "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "local"),
-                "before_latest": {"id": previous["id"], "tag": previous["tag_name"]},
-                "manifest": manifest, "changes": changes}
+        journal = {"schema_version": 1, "repository": REPOSITORY, "operation": operation,
+                   "target_release_id": target["id"], "target_tag": manifest["tag"],
+                   "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                   "run_id": run_id, "run_attempt": attempt, "workflow_sha": revision,
+                   "before_latest": {"id": previous["id"], "tag": previous["tag_name"]},
+                   "manifest": manifest, "changes": changes}
+        with (Path(os.environ["RUNNER_TEMP"]) / STATE_FILE).open("xb") as state:
+            state.write(canonical(journal))
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+            outputs.write("prepared=true\n")
+        return {"status": "prepared", "tag": manifest["tag"]}
 
     def apply(self, journal):
         for change in journal["changes"]:
@@ -460,21 +493,14 @@ class Publisher:
         return all(self.registry.digest(c["repository"], c["tag"]) == c["after"]
                    for c in journal["changes"])
 
-    def resolve(self, control, journal, outcome, residues=None):
-        marker = {"schema_version": 1, "outcome": outcome,
-                  "journal_sha256": hashlib.sha256(canonical(journal)).hexdigest(),
-                  "retained_unadvertised_tags": residues or []}
-        self.gh.upload(control, RESOLVED_NAME, canonical(marker))
-        return marker
-
-    def reconcile(self, control, journal):
+    def reconcile(self, journal):
         """Read remote state before compensation; safe after an interrupted PUT/PATCH."""
         target = self.gh.release(journal["target_release_id"])
+        require(target["tag_name"] == journal["target_tag"], "Release identity changed during recovery")
         latest = self.gh.latest()
         require(latest is not None, "Cannot reconcile latest selector; recovery remains blocked")
         if journal["operation"] == "publish" and not target["draft"]:
             # The visibility commit point was crossed. Never undo published content.
-            require(target["tag_name"] == journal["target_tag"], "Published release identity changed")
             require(not target["prerelease"], "Published release was withdrawn; manual recovery required")
             require(latest["id"] in (journal["before_latest"]["id"], target["id"]),
                     "Another release owns latest; refusing to finish a stale transaction")
@@ -489,10 +515,8 @@ class Publisher:
                     "Published Git tag moved")
             self.apply(journal)  # Complete forward, never compensate a public release.
             self.gh.select_latest(target["id"])
-            self.resolve(control, journal, "published")
             return {"status": "published", "tag": journal["target_tag"]}
         if journal["operation"] == "rollback" and latest["id"] == target["id"] and self.all_after(journal):
-            self.resolve(control, journal, "rolled_back")
             return {"status": "rolled-back", "tag": journal["target_tag"]}
         require(latest["id"] in (journal["before_latest"]["id"], target["id"]),
                 "Latest was changed outside this transaction; refusing stale compensation")
@@ -516,14 +540,21 @@ class Publisher:
             if change["mutable"] and change["before"] is not None:
                 require(self.registry.digest(change["repository"], change["tag"]) == change["before"],
                         "Compensation read-back failed; journal remains unresolved")
-        self.resolve(control, journal, "compensated", residues)
         return {"status": "compensated", "tag": journal["target_tag"],
                 "retained_unadvertised_tags": residues,
                 "note": "Complete-version/SHA tags and draft are retained; issue a new version"}
 
-    def transact(self, control, journal):
-        # The durable before/after snapshot must verify BEFORE the first image write.
-        self.gh.upload(control, JOURNAL_NAME, canonical(journal))
+    def commit(self, artifact_id):
+        # Verify the uploaded snapshot under the same lock before any image write.
+        require(re.fullmatch(r"[1-9][0-9]*", artifact_id), "Expected an Actions artifact ID")
+        artifact = self.gh.read_after_write(self.gh.pending_artifact, lambda a: str(a["id"]) == artifact_id)
+        require(artifact is not None, "Pending release artifact was not found")
+        journal = self.read_journal(artifact)
+        require(journal["run_id"] == os.environ["GITHUB_RUN_ID"]
+                and journal["run_attempt"] == os.environ["GITHUB_RUN_ATTEMPT"]
+                and journal["workflow_sha"] == os.environ["GITHUB_SHA"]
+                and canonical(journal) == (Path(os.environ["RUNNER_TEMP"]) / STATE_FILE).read_bytes(),
+                "Release state differs from this job's snapshot")
         try:
             latest = self.gh.latest()
             require(latest is not None and latest["id"] == journal["before_latest"]["id"],
@@ -537,21 +568,23 @@ class Publisher:
                             for r in self.gh.releases()),
                         "Another equal/newer version was published while this release was prepared")
                 self.gh.publish(journal["target_release_id"])
-                self.resolve(control, journal, "published")
-                return {"status": "published", "tag": journal["target_tag"]}
-            self.gh.select_latest(journal["target_release_id"])
-            self.resolve(control, journal, "rolled_back")
-            return {"status": "rolled-back", "tag": journal["target_tag"]}
+                result = {"status": "published", "tag": journal["target_tag"]}
+            else:
+                self.gh.select_latest(journal["target_release_id"])
+                result = {"status": "rolled-back", "tag": journal["target_tag"]}
         except (Exception, KeyboardInterrupt) as exc:
             try:
-                recovered = self.reconcile(control, journal)
+                result = self.reconcile(journal)
             except (Exception, KeyboardInterrupt) as recovery_error:
                 raise ReleaseError(f"Transaction interrupted: {safe_error(exc)}; recovery is incomplete: "
                                    f"{safe_error(recovery_error)}. Run recover --tag {journal['target_tag']}") from exc
-            if recovered["status"] in ("published", "rolled-back"):
-                return recovered
-            raise ReleaseError(f"Transaction failed: {safe_error(exc)}; "
-                               f"stable channel restored. {json.dumps(recovered)}") from exc
+            if result["status"] == "compensated":
+                self.gh.clear_state(artifact["id"])
+                raise ReleaseError(f"Transaction failed: {safe_error(exc)}; "
+                                   f"stable channel restored. {json.dumps(result)}") from exc
+        # Cleanup failure must never reverse a completed publication.
+        self.gh.clear_state(artifact["id"])
+        return result
 
     def publish(self, manifest, assets_dir):
         manifest = validate_manifest(manifest)
@@ -585,9 +618,7 @@ class Publisher:
         self.gh.upload(target, MANIFEST_NAME, old_manifest or canonical(manifest))
         for name, data in assets.items():
             self.gh.upload(target, name, data)
-        control = self.control_draft("publish")
-        journal = self.snapshot(manifest, "publish", control, target)
-        return self.transact(control, journal)
+        return self.stage(manifest, "publish", target)
 
     def historical_manifest(self, release):
         raw = self.gh.asset(release, MANIFEST_NAME)
@@ -601,17 +632,6 @@ class Publisher:
         self.registry.verify_images(manifest)
         return manifest
 
-    def control_draft(self, operation):
-        run_id = os.environ.get("GITHUB_RUN_ID", "")
-        attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
-        require(re.fullmatch(r"[1-9][0-9]*", run_id) and re.fullmatch(r"[1-9][0-9]*", attempt),
-                "A transaction requires GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT")
-        control_tag = f"{operation}-journal-{run_id}-{attempt}"
-        control = self.gh.draft(control_tag,
-            "INTERNAL RELEASE JOURNAL. Keep this release as a draft; never publish or delete while unresolved.")
-        require(self.read_journal(control) is None, "Attempt already has a journal; use recover")
-        return control
-
     def rollback(self, tag):
         version_tuple(tag)
         self.no_pending()
@@ -624,16 +644,18 @@ class Publisher:
                 self.registry.digest(IMAGE_REPOS[c], "latest") == manifest["images"][c]["digest"]
                 for c in COMPONENTS):
             return {"status": "already-current", "tag": tag}
-        control = self.control_draft("rollback")
-        journal = self.snapshot(manifest, "rollback", control, target)
-        return self.transact(control, journal)
+        return self.stage(manifest, "rollback", target)
 
     def recover(self, tag):
-        matches = [(r, j) for r, j in self.pending()
-                   if tag in (j["target_tag"], j["control_tag"])]
-        require(len(matches) == 1, "Expected exactly one pending journal for this tag; "
-                "inspect drafts if it is already resolved, already published, or ambiguous")
-        return self.reconcile(*matches[0])
+        version_tuple(tag)
+        artifact = self.gh.pending_artifact()
+        require(artifact is not None, "No pending release state in Actions")
+        journal = self.read_journal(artifact)
+        require(journal["target_tag"] == tag, "Pending release belongs to a different tag")
+        self.gh.check_main_ancestor(journal["workflow_sha"])
+        result = self.reconcile(journal)
+        self.gh.clear_state(artifact["id"])
+        return result
 
     def verified_attempt(self, run_id, tag):
         version_tuple(tag)
@@ -685,6 +707,7 @@ def main():
     retry = sub.add_parser("retry-publish")
     retry.add_argument("--tag", required=True)
     retry.add_argument("--run-id", required=True)
+    sub.add_parser("commit").add_argument("--artifact-id", required=True)
     for name in ("check-preflight", "recover", "rollback"):
         child = sub.add_parser(name)
         child.add_argument("--tag", required=True)
@@ -702,6 +725,8 @@ def main():
         result = publisher.publish(json.loads(args.manifest.read_bytes()), args.assets_dir)
     elif args.operation == "retry-publish":
         result = publisher.retry_publish(args.run_id, args.tag)
+    elif args.operation == "commit":
+        result = publisher.commit(args.artifact_id)
     elif args.operation == "check-preflight":
         result = publisher.check_preflight(args.tag)
     else:
@@ -712,6 +737,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ReleaseError, OSError, ValueError, KeyError, TypeError) as error:
+    except (ReleaseError, OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
         print(f"release gate: {safe_error(error)}", file=sys.stderr)
         sys.exit(1)
