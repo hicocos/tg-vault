@@ -4,14 +4,13 @@ import { TelegramClient, Api } from 'telegram';
 import { StringSession } from 'telegram/sessions/index.js';
 import { NewMessage, NewMessageEvent } from 'telegram/events/index.js';
 import { Raw } from 'telegram/events/index.js';
-import fs from 'fs';
-import path from 'path';
+import { CustomFile } from 'telegram/client/uploads.js';
 import crypto from 'crypto';
 import { storageManager, type StorageTargetSnapshot } from '../services/storage.js';
 import { passwordInputState, isAuthenticatedAsync, loadAuthenticatedUsers, persistAuthenticatedUser, revokeAuthenticatedUser, reconcileTelegramAllowedUsers, userStates, TelegramUserState } from './telegramState.js';
 import { buildSecurityLoginNotification, type TelegramLoginDetails } from './telegramLoginNotification.js';
 import { registerProgressCard } from './telegramProgressControls.js';
-import { is2FAEnabled, generateOTPAuthUrl, verifyTOTP, activate2FA } from '../utils/security.js';
+import { is2FAEnabled, begin2FASetup, verifyTOTP, activate2FA } from '../utils/security.js';
 import { handleStart, handleHelp, handleNotifications, handleNotificationsCallback, handleStatus, handleStorage, handleStorageSwitch, handleStorageSwitchCallback, handleTarget, handleTargetCallback, handleDelete, handleDeleteConfirmCallback, handleTelegramFileBrowserCallback, applyPendingTelegramFileMutation, handleTasks, handleTaskCenterCallback, handleBulkTaskCancelCallback, handleStopTasks, handlePauseTasks, handleResumeTasks, handleCancelTask, handleChannelTaskQueueCallback, handleRetryFailedTasks, handleDownloadWorkers, handleDownloadWorkersCallback, handleFileConcurrency, handleFileConcurrencyCallback, handleStorageCleanupCallback, handlePathRules, handlePathOnce, handlePathSession, handlePathClear, handlePathRulesCallback, handleDuplicateMode, handleDuplicateModeCallback, handleCleanupSettings, handleCleanupSettingsCallback } from './telegramCommands.js';
 import { handleFileUpload, recoverOrdinaryTelegramTasks, handleCleanupCallback, pauseDownloadTasks, resumeDownloadTasks, resolveTaskChatIdForControl, refreshSilentProgress, cancelSilentTask, canControlTask, getTaskControlJobIds, listFailedDownloadTaskDetails, retryFailedDownloadTasks } from './telegramUpload.js';
 import { loadFileDownloadConcurrencySetting } from './telegramFileConcurrency.js';
@@ -43,11 +42,11 @@ import {
 } from './telegramChannelJobs.js';
 import { buildStartPrompt, buildAuthSuccess, build2FASetupCaption, buildHelp, getProviderDisplayName } from '../utils/telegramMessages.js';
 import { query } from '../db/index.js';
-import { getConfiguredTelegramAllowedUsers, addTelegramAllowedUser, countAuthenticatedTelegramUsers, shouldAutoAllowFirstTelegramUser, verifyTelegramPin } from '../utils/authSettings.js';
+import { getConfiguredTelegramAllowedUsers, countAuthenticatedTelegramUsers, shouldAutoAllowFirstTelegramUser, verifyTelegramPin } from '../utils/authSettings.js';
 import { assertPublicHttpUrl } from '../utils/networkSecurity.js';
 import { peekTelegramTargetState, consumeConfirmedTelegramTargetState, type TelegramTargetSelection } from '../utils/telegramTargetStateStore.js';
 import { cancelTelegramWizard, submitTelegramWizard, type TelegramWizardSubmissionState } from './telegramWizardSubmission.js';
-import { BOT_COMMANDS, buildBotCommandMenu, normalizeBotCommandText } from '../utils/telegramCommandRegistry.js';
+import { BOT_COMMANDS, buildBotCommandMenu, findBotCommand, normalizeBotCommandText } from '../utils/telegramCommandRegistry.js';
 import { TELEGRAM_BATCH_FILE_TYPES, type TelegramBatchFileType } from '../utils/telegramBatchMediaFilter.js';
 import { syncTelegramChannelCards } from './telegramChannelProgress.js';
 import { sanitizeCustomStoragePath, rememberRecentTelegramPathPersistent, buildPathPreviewLine, applyPendingTelegramPathInputPersistent, getPendingTelegramPathInput, clearPendingTelegramPathInput } from '../utils/telegramPathSettings.js';
@@ -978,10 +977,11 @@ function languagePanel(locale: TelegramLocale): string {
 
 async function renderStartAfterLocale(update: Api.UpdateBotCallbackQuery, userId: number, locale: TelegramLocale): Promise<void> {
     const authenticated = await isAuthenticatedAsync(userId);
+    const privateChat = callbackChatKey(update, userId) === String(userId);
     await client!.editMessage(update.peer, {
         message: Number(update.msgId),
-        text: authenticated ? t(locale, 'auth.welcomeBack') : t(locale, 'auth.startPrompt'),
-        buttons: authenticated ? undefined : generatePasswordKeyboard(0, locale),
+        text: authenticated ? t(locale, 'auth.welcomeBack') : t(locale, privateChat ? 'auth.startPrompt' : 'auth.privateChat'),
+        buttons: authenticated || !privateChat ? undefined : generatePasswordKeyboard(0, locale),
     });
 }
 
@@ -1002,6 +1002,10 @@ async function handlePasswordCallback(update: Api.UpdateBotCallbackQuery): Promi
     const data = Buffer.from(update.data || []).toString('utf-8');
 
     if (!data.startsWith('pwd_')) return;
+    if (callbackChatKey(update, userId) !== String(userId)) {
+        await client.invoke(new Api.messages.SetBotCallbackAnswer({ queryId: update.queryId, message: t(locale, 'auth.privateChat'), alert: true }));
+        return;
+    }
 
     const lockSeconds = getPinLockSeconds(userId);
     if (lockSeconds > 0) {
@@ -1062,15 +1066,9 @@ async function handlePasswordCallback(update: Api.UpdateBotCallbackQuery): Promi
                         return;
                     }
 
-                    let allowedUsers = await getConfiguredTelegramAllowedUsers();
-                    if (!canTelegramUserAuthenticate(userId, allowedUsers)) {
-                        const authenticatedUserCount = await countAuthenticatedTelegramUsers();
-                        if (shouldAutoAllowFirstTelegramUser(allowedUsers, authenticatedUserCount)) {
-                            allowedUsers = await addTelegramAllowedUser(userId);
-                        }
-                    }
-
-                    if (!canTelegramUserAuthenticate(userId, allowedUsers)) {
+                    const allowedUsers = await getConfiguredTelegramAllowedUsers();
+                    const firstLogin = !allowedUsers.length && shouldAutoAllowFirstTelegramUser(allowedUsers, await countAuthenticatedTelegramUsers());
+                    if (!firstLogin && !canTelegramUserAuthenticate(userId, allowedUsers)) {
                         state.password = '';
                         const locale = await getTelegramUserLocaleOrDefault(userId);
                         await client.editMessage(update.peer, {
@@ -1096,7 +1094,11 @@ async function handlePasswordCallback(update: Api.UpdateBotCallbackQuery): Promi
                         return;
                     }
 
-                    await persistAuthenticatedUser(userId);
+                    if (!(await persistAuthenticatedUser(userId))) {
+                        await client.invoke(new Api.messages.SetBotCallbackAnswer({ queryId: update.queryId, message: t(locale, 'bot.auth.notAllowedShort'), alert: true }));
+                        return;
+                    }
+                    clearPinFailures(userId);
                     await client.editMessage(update.peer, {
                         message: update.msgId,
                         text: buildAuthSuccess(locale),
@@ -1701,8 +1703,65 @@ async function initTelegramBotInternal(credentialsOverride?: TelegramBotCredenti
                     return;
                 }
 
-                const commandName = text.trim().split(/\s+/, 1)[0].replace(/@\w+$/, '') || 'text';
+                // 只记录已注册的命令名，普通消息、登录验证码和文件说明不能进入日志。
+                const commandName = text.startsWith('/') ? findBotCommand(text)?.command ?? 'unknown' : 'text';
                 console.log(`🤖 Received Telegram message from ${senderId}: command=${commandName} messageId=${message.id}`);
+
+                const privateChat = chatId.toString() === String(senderId);
+                if (!privateChat && (text === '/setup_2fa' || text === '/setup-2fa' ||
+                    (text === '/start' && !(await isAuthenticatedAsync(senderId))))) {
+                    await message.reply({ message: t(messageLocale, 'auth.privateChat') });
+                    return;
+                }
+
+                // 验证码只在私聊中处理，并优先于其他等待文本输入的向导。
+                const userState = privateChat ? userStates.get(senderId) : undefined;
+                if (userState && (userState.state === TelegramUserState.WAITING_2FA_SETUP || userState.state === TelegramUserState.WAITING_2FA_LOGIN)) {
+                    const code = text.replace(/[\s-]/g, '');
+                    if (/^\d{6}$/.test(code)) {
+                        const setup = userState.state === TelegramUserState.WAITING_2FA_SETUP;
+                        const messages = [message.id];
+                        try {
+                            const seconds = getPinLockSeconds(senderId);
+                            if (seconds > 0) {
+                                await message.reply({ message: t(messageLocale, 'bot.auth.rateLimited', { seconds }) });
+                                return;
+                            }
+                            if (setup && !(await isAuthenticatedAsync(senderId))) {
+                                userStates.delete(senderId);
+                                await message.reply({ message: t(messageLocale, 'auth.required') });
+                                return;
+                            }
+                            const result = setup
+                                ? await activate2FA(`telegram:${senderId}`, code)
+                                : await verifyTOTP(code) ? 'verified' : 'invalid';
+                            if (result === 'invalid') {
+                                const failure = recordPinFailure(senderId);
+                                await message.reply({ message: failure.locked
+                                    ? t(messageLocale, 'bot.auth.rateLimited', { seconds: failure.retryAfterSeconds })
+                                    : t(messageLocale, 'auth.twoFactorWrong') });
+                                return;
+                            }
+                            userStates.delete(senderId);
+                            if (userState.qrMessageId) messages.push(userState.qrMessageId);
+                            if (userState.promptMessageId) messages.push(userState.promptMessageId);
+                            if (result === 'expired') {
+                                await message.reply({ message: t(messageLocale, 'auth.twoFactorExpired') });
+                                return;
+                            }
+                            if (!setup && !(await persistAuthenticatedUser(senderId))) {
+                                await message.reply({ message: t(messageLocale, 'bot.auth.notAllowed') });
+                                return;
+                            }
+                            clearPinFailures(senderId);
+                            await message.reply({ message: t(messageLocale, setup ? 'auth.twoFactorActivated' : 'auth.twoFactorLoginOk') });
+                        } finally {
+                            await client.deleteMessages(chatId, messages, { revoke: true })
+                                .catch(() => console.warn('🤖 删除 2FA 相关消息失败'));
+                        }
+                        return;
+                    }
+                }
 
                 // Commands
                 if (text === '/start') {
@@ -1731,20 +1790,22 @@ async function initTelegramBotInternal(credentialsOverride?: TelegramBotCredenti
                         await message.reply({ message: t(messageLocale, 'auth.required') });
                         return;
                     }
-                    let tempPath: string | null = null;
                     try {
-                        if (await is2FAEnabled()) {
+                        const setup = await begin2FASetup(`telegram:${senderId}`);
+                        if (setup.enabled) {
                             await message.reply({ message: t(messageLocale, 'bot.auth.twoFactorEnabled') });
                             return;
                         }
-                        const qrDataUrl = await generateOTPAuthUrl();
-                        const base64Data = qrDataUrl.replace(/^data:image\/png;base64,/, "");
+                        if (!setup.qrDataUrl) {
+                            const prompt = await client.sendMessage(chatId, { message: t(messageLocale, 'auth.twoFactorConfigured') });
+                            userStates.set(senderId, { state: TelegramUserState.WAITING_2FA_SETUP, promptMessageId: prompt.id });
+                            return;
+                        }
+                        const base64Data = setup.qrDataUrl.replace(/^data:image\/png;base64,/, "");
                         const buffer = Buffer.from(base64Data, 'base64');
-                        tempPath = path.join(process.cwd(), `temp_qr_${senderId}_${Date.now()}_${crypto.randomBytes(8).toString('hex')}.png`);
-                        fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
-
+                        // 二维码含待绑定密钥，直接从内存发送，避免在磁盘上留下副本。
                         const qrMessage = await client.sendFile(chatId, {
-                            file: tempPath,
+                            file: new CustomFile('2fa.png', buffer.length, '', buffer),
                             caption: build2FASetupCaption(messageLocale)
                         });
 
@@ -1752,11 +1813,9 @@ async function initTelegramBotInternal(credentialsOverride?: TelegramBotCredenti
                             state: TelegramUserState.WAITING_2FA_SETUP,
                             qrMessageId: qrMessage.id
                         });
-                    } catch (e) {
-                        console.error('生成 2FA 二维码失败:', e);
+                    } catch {
+                        console.error('创建或发送 2FA 绑定信息失败');
                         await client.sendMessage(chatId, { message: t(messageLocale, 'auth.twoFactorQrFail') });
-                    } finally {
-                        if (tempPath && fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
                     }
                     return;
                 }
@@ -2182,55 +2241,6 @@ async function initTelegramBotInternal(credentialsOverride?: TelegramBotCredenti
                     return;
                 }
 
-                // Handle 2FA Verification (Setup or Login)
-                const userState = userStates.get(senderId);
-                if (userState && (userState.state === TelegramUserState.WAITING_2FA_SETUP || userState.state === TelegramUserState.WAITING_2FA_LOGIN)) {
-                    const locale = await getTelegramUserLocaleOrDefault(senderId);
-                    // Try to extract 6 digit code from text (allow spaces or dashes)
-                    const cleanText = text.replace(/[\s-]/g, '');
-                    if (/^\d{6}$/.test(cleanText)) {
-                        const verified = await verifyTOTP(cleanText);
-
-                        if (verified) {
-                            if (userState.state === TelegramUserState.WAITING_2FA_SETUP) {
-                                if (!(await isAuthenticatedAsync(senderId))) {
-                                    userStates.delete(senderId);
-                                    await message.reply({ message: t(messageLocale, 'auth.required') });
-                                    return;
-                                }
-                                await activate2FA();
-                                await message.reply({ message: t(locale, 'auth.twoFactorActivated') });
-                            } else {
-                                await persistAuthenticatedUser(senderId);
-                                await message.reply({ message: t(locale, 'auth.twoFactorLoginOk') });
-                            }
-
-                            // Clean up sensitive messages
-                            try {
-                                const messagesToDelete = [message.id]; // User's code message
-                                if (userState.qrMessageId) messagesToDelete.push(userState.qrMessageId);
-                                if (userState.promptMessageId) messagesToDelete.push(userState.promptMessageId);
-
-                                await client.deleteMessages(chatId, messagesToDelete, { revoke: true });
-                            } catch (e) {
-                                console.error('🤖 删除 2FA 相关消息失败:', e);
-                            }
-
-                            userStates.delete(senderId);
-                            return;
-                        } else {
-                            const errorMsg = await message.reply({ message: t(locale, 'auth.twoFactorWrong') });
-
-                            // Delete invalid code message and error message potentially? 
-                            // Let's at least delete user message
-                            try {
-                                await client.deleteMessages(chatId, [message.id], { revoke: true });
-                            } catch (e) { }
-                            return;
-                        }
-                    }
-                }
-
                 // File Handling
                 if (message.media) {
                     // 处理文件上传
@@ -2545,19 +2555,18 @@ export async function sendUpdateNotificationToUser(userId: number, message: stri
 }
 
 // 发送安全通知给所有已认证用户
-export async function sendSecurityNotification(message: TelegramLoginDetails | string): Promise<void> {
-    if (!client || !client.connected) {
-        console.warn('⚠️ Telegram Client 未连接，无法发送安全通知');
-        return;
-    }
-
+export async function sendSecurityNotification(message: TelegramLoginDetails | string | (() => Promise<TelegramLoginDetails>)): Promise<void> {
+    if (!client?.connected) return;
     const allowedUsers = await getConfiguredTelegramAllowedUsers();
     if (allowedUsers.length === 0) return;
     const { recipients } = await reconcileTelegramAllowedUsers(allowedUsers);
+    if (!recipients.length) return;
+    // 仅在有接收人时查询登录地区，同一次登录只查一次。
+    const details = typeof message === 'function' ? await message() : message;
     for (const userId of recipients) {
         try {
             const locale = await getTelegramUserLocaleOrDefault(userId);
-            await client.sendMessage(userId, { message: buildSecurityLoginNotification(message, locale) });
+            await client.sendMessage(userId, { message: buildSecurityLoginNotification(details, locale) });
         } catch (e) {
             console.error(`🤖 向用户 ${userId} 发送通知失败:`, e);
         }

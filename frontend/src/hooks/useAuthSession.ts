@@ -2,67 +2,65 @@ import { useCallback, useEffect, useState } from 'react';
 import { authService } from '../services/auth';
 
 export interface AuthSessionState {
-    isAuthenticated: boolean;
-    needsPassword: boolean;
+    phase: 'checking' | 'unavailable' | 'guest' | 'authenticated';
     setupRequired: boolean;
     telegramPinRequired: boolean;
-    authChecking: boolean;
 }
 
 export function useAuthSession(onInvalidated: () => void) {
     const [state, setState] = useState<AuthSessionState>({
-        isAuthenticated: false,
-        needsPassword: true,
+        phase: 'checking',
         setupRequired: false,
         telegramPinRequired: false,
-        authChecking: true,
     });
 
     const markUnauthenticated = useCallback(() => {
-        setState(previous => ({ ...previous, isAuthenticated: false }));
+        setState(previous => ({ ...previous, phase: 'guest' }));
         onInvalidated();
     }, [onInvalidated]);
 
     useEffect(() => authService.onSessionInvalidated(markUnauthenticated), [markUnauthenticated]);
 
     useEffect(() => {
-        let active = true;
+        if (state.phase !== 'checking') return;
+        const controller = new AbortController();
+        const { signal } = controller;
         const check = async () => {
             try {
-                const status = await authService.getAuthStatus();
-                if (!active) return;
-                const authenticated = status.setupRequired
-                    ? false
-                    : !status.passwordRequired
-                        ? true
-                        : await authService.verify();
-                if (!active) return;
+                const status = await authService.getAuthStatus(signal);
+                const authenticated = !status.setupRequired
+                    && (!status.passwordRequired || (status.authenticated ?? await authService.verify(signal)));
+                if (signal.aborted) return;
+                if (!authenticated) onInvalidated();
                 setState({
-                    isAuthenticated: authenticated,
-                    needsPassword: status.passwordRequired,
+                    phase: authenticated ? 'authenticated' : 'guest',
                     setupRequired: status.setupRequired,
                     telegramPinRequired: status.telegramPinRequired,
-                    authChecking: false,
                 });
-            } catch (error) {
-                console.error('检查认证状态失败:', error);
-                if (active) setState(previous => ({ ...previous, authChecking: false }));
+            } catch {
+                if (!signal.aborted) setState(previous => ({ ...previous, phase: 'unavailable' }));
             }
         };
         void check();
-        return () => { active = false; };
-    }, []);
+        return () => controller.abort();
+    }, [onInvalidated, state.phase]);
 
-    const login = useCallback(async (password: string) => {
-        const result = await authService.login(password);
-        if (result.success && !result.requiresTOTP) setState(previous => ({ ...previous, isAuthenticated: true }));
+    const retry = () => setState(previous => ({ ...previous, phase: 'checking' }));
+
+    const login = useCallback(async (password: string, totpToken?: string) => {
+        const result = totpToken
+            ? await authService.verifyTOTP(password, totpToken)
+            : await authService.login(password);
+        if (result.success && !('requiresTOTP' in result && result.requiresTOTP)) {
+            setState(previous => ({ ...previous, phase: 'authenticated' }));
+        }
         return result;
     }, []);
 
     const setup = useCallback(async (webPassword: string, telegramPin?: string) => {
         const result = await authService.setup(webPassword, telegramPin);
         if (result.success) {
-            setState(previous => ({ ...previous, setupRequired: false, needsPassword: true, isAuthenticated: true }));
+            setState({ setupRequired: false, telegramPinRequired: false, phase: 'authenticated' });
         }
         return result;
     }, []);
@@ -72,5 +70,5 @@ export function useAuthSession(onInvalidated: () => void) {
         markUnauthenticated();
     }, [markUnauthenticated]);
 
-    return { ...state, login, setup, signOut, markUnauthenticated };
+    return { ...state, retry, login, setup, signOut, markUnauthenticated };
 }

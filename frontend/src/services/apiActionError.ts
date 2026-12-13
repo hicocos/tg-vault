@@ -39,7 +39,13 @@ export function isUnauthorizedError(error: unknown): error is ApiActionError {
 }
 
 export async function apiActionErrorFromResponse(response: Response, fallback: string, now = Date.now()): Promise<ApiActionError> {
-    const payload = await response.json().catch(() => ({})) as ApiErrorPayload;
+    return apiActionErrorFromPayload(response, await response.json().catch(() => null), fallback, now);
+}
+
+export function apiActionErrorFromPayload(
+    response: { status: number; headers: Pick<Headers, 'get'> }, data: unknown, fallback: string, now = Date.now(),
+): ApiActionError {
+    const payload = (data ?? {}) as ApiErrorPayload;
     const code = typeof payload.code === 'string' ? payload.code : undefined;
     const requestId = response.headers.get('X-Request-Id') || undefined;
     if (response.status === 401 || response.status === 428) return new ApiActionError({ kind: 'unauthorized', status: response.status, message: tr('errors.services.generic.sessionExpired'), code, requestId });

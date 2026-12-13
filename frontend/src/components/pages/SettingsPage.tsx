@@ -1,4 +1,5 @@
 import { AppearanceSettings } from './AppearanceSettings';
+import { TwoFactorSettings } from './TwoFactorSettings';
 import { BotFaultDetails } from './BotFaultDetails';
 import { botFaultPresentation, publishBotStatus } from '../../services/botFaultPresentation';
 import { formatDateTime } from '../../i18n/format';
@@ -6,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 import { createPortal } from "react-dom";
-import { Palette, Globe, Cloud, Database, CheckCircle, Trash2, Shield, ShieldAlert, ShieldCheck, ExternalLink, KeyRound, CircleHelp, XCircle, RefreshCw, Gauge, Copy, X } from "../ui/icons";
+import { Palette, Globe, Cloud, Database, CheckCircle, Trash2, ShieldAlert, ShieldCheck, ExternalLink, KeyRound, CircleHelp, XCircle, RefreshCw, Gauge, Copy, X } from "../ui/icons";
 import { Button } from "../ui/Button";
 import { LanguageToggle } from "../ui/LanguageToggle";
 import { cn } from "../../lib/utils";
@@ -111,6 +112,7 @@ const ActionDialog = ({ state, input, onInput, onCancel, onConfirm }: {
                     {state.mode === 'prompt' && (
                         <input
                             type={state.inputType || 'text'}
+                            aria-labelledby="settings-action-message"
                             value={input}
                             onChange={event => onInput(event.target.value)}
                             onKeyDown={event => { if (event.key === 'Enter') onConfirm(); }}
@@ -170,14 +172,6 @@ export const SettingsPage = ({ storageStats, onSignedOut, onOpenTasksForAccount,
     const [isSaving, setIsSaving] = useState(false);
     const [isSavingWebdavSecurity, setIsSavingWebdavSecurity] = useState(false);
 
-    // 2FA State
-    const [twoFAQrCode, setTwoFAQrCode] = useState<string | null>(null);
-    const [show2FA, setShow2FA] = useState(false);
-    const [isLoading2FA, setIsLoading2FA] = useState(false);
-    const [twoFAError, setTwoFAError] = useState<string | null>(null);
-    const [is2FAActivated, setIs2FAActivated] = useState(false);
-    const [activationCode, setActivationCode] = useState("");
-    const [isActivating2FA, setIsActivating2FA] = useState(false);
     const [currentPassword, setCurrentPassword] = useState("");
     const [newPassword, setNewPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
@@ -589,65 +583,6 @@ export const SettingsPage = ({ storageStats, onSignedOut, onOpenTasksForAccount,
     };
 
 
-    const handleSetup2FA = async () => {
-        if (show2FA) {
-            setShow2FA(false);
-            return;
-        }
-
-        setIsLoading2FA(true);
-        setTwoFAError(null);
-        try {
-            const data = await authService.get2FASetupInfo();
-            setTwoFAQrCode(data.qrDataUrl);
-            setIs2FAActivated(data.enabled);
-            setShow2FA(true);
-        } catch (error: unknown) {
-            setTwoFAError(errorMessage(error));
-        } finally {
-            setIsLoading2FA(false);
-        }
-    };
-
-    const handleActivate2FA = async () => {
-        if (!activationCode) return;
-        setIsActivating2FA(true);
-        setTwoFAError(null);
-        try {
-            const result = await authService.activate2FA(activationCode);
-            if (result.success) {
-                setIs2FAActivated(true);
-                setActivationCode("");
-            } else {
-                setTwoFAError(result.error || t('settings.cards.security.twoFactor.verificationFailed'));
-            }
-        } catch (error: unknown) {
-            setTwoFAError(errorMessage(error));
-        } finally {
-            setIsActivating2FA(false);
-        }
-    };
-
-    const handleDisable2FA = async () => {
-        const password = await requestInput(t('settings.cards.security.twoFactor.disablePrompt'), t('settings.cards.security.twoFactor.disableTitle'), 'password');
-        if (!password) return;
-
-        setIsLoading2FA(true);
-        try {
-            const result = await authService.disable2FA(password);
-            if (result.success) {
-                setIs2FAActivated(false);
-                setShow2FA(false);
-            } else {
-                await showNotice(result.error || t('settings.cards.security.twoFactor.disableFailed'), t('settings.remaining.copy.139'));
-            }
-        } catch (error: unknown) {
-            await showNotice(errorMessage(error), t('settings.remaining.copy.139'));
-        } finally {
-            setIsLoading2FA(false);
-        }
-    };
-
     const handleChangePassword = async () => {
         if (isChangingPassword) return;
         if (newPassword.length < 8) return setPasswordError(t('settings.cards.security.changePassword.tooShort'));
@@ -776,111 +711,7 @@ export const SettingsPage = ({ storageStats, onSignedOut, onOpenTasksForAccount,
                         </Button>
                     </div>
                 </div>
-                <SettingsRow
-                    icon={Shield}
-                    label={t('settings.cards.security.twoFactor.title')}
-                    description={t('settings.cards.security.twoFactor.description')}
-                    action={
-                        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
-                            {is2FAActivated && (
-                                <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-green-500/10 settings-text-success">
-                                    <ShieldCheck className="h-3.5 w-3.5" />
-                                    <span className="text-[12px] font-semibold">{t('settings.cards.security.twoFactor.enabled')}</span>
-                                </div>
-                            )}
-                            <Button
-                                size="sm"
-                                variant={show2FA ? "outline" : "default"}
-                                onClick={handleSetup2FA}
-                                disabled={isLoading2FA}
-                            >
-                                {isLoading2FA ? t('settings.cards.security.twoFactor.loading') : (show2FA ? t('settings.cards.security.twoFactor.hide') : (is2FAActivated ? t('settings.cards.security.twoFactor.reconfigure') : t('settings.cards.security.twoFactor.setup')))}
-                            </Button>
-                            {is2FAActivated && (
-                                <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="text-destructive hover:bg-destructive/10"
-                                    onClick={handleDisable2FA}
-                                    disabled={isLoading2FA}
-                                >
-                                    {t('settings.cards.security.twoFactor.disable')}
-                                </Button>
-                            )}
-                        </div>
-                    }
-                />
-
-                <AnimatePresence>
-                    {show2FA && (
-                        <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: "auto", opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            className="bg-muted/30 border-t border-border/50 overflow-hidden"
-                        >
-                            <div className="p-6 flex flex-col items-center text-center space-y-4">
-                                {twoFAQrCode ? (
-                                    <div className="w-full max-w-xs space-y-4">
-                                        <div className="settings-qr">
-                                            <img src={twoFAQrCode} alt={t('settings.cards.security.twoFactor.qrAlt')} className="w-48 h-48" />
-                                        </div>
-
-                                        <div className="space-y-2">
-                                            <p className="text-[13px] font-medium">{t('settings.cards.security.twoFactor.scanTitle')}</p>
-                                            <p className="text-[12px] text-muted-foreground">
-                                                {t('settings.cards.security.twoFactor.scanDescription')}
-                                            </p>
-                                        </div>
-
-                                        {!is2FAActivated ? (
-                                            <div className="pt-2 space-y-3">
-                                                <p className="text-[13px] font-medium">{t('settings.cards.security.twoFactor.verifyTitle')}</p>
-                                                <p className="text-[12px] text-muted-foreground">
-                                                    {t('settings.cards.security.twoFactor.verifyDescription')}
-                                                </p>
-                                                <div className="settings-actions justify-center">
-                                                    <input
-                                                        type="text"
-                                                        maxLength={6}
-                                                        aria-label={t('settings.cards.security.twoFactor.verifyTitle')}
-                                                        autoComplete="one-time-code"
-                                                        inputMode="numeric"
-                                                        value={activationCode}
-                                                        onChange={(e) => setActivationCode(e.target.value.replace(/\D/g, ''))}
-                                                        className="w-32 px-3 py-2 text-center text-lg tracking-widest font-mono"
-                                                        placeholder="000000"
-                                                    />
-                                                    <Button
-                                                        onClick={handleActivate2FA}
-                                                        disabled={isActivating2FA || activationCode.length !== 6}
-                                                    >
-                                                        {t(isActivating2FA ? 'settings.cards.security.twoFactor.activating' : 'settings.cards.security.twoFactor.activate')}
-                                                    </Button>
-                                                </div>
-                                            </div>
-                                        ) : (
-                                            <div className="pt-2">
-                                                <div className="flex items-center gap-2 justify-center settings-text-success">
-                                                    <ShieldCheck className="h-4 w-4" />
-                                                    <p className="text-[13px] font-medium">{t('settings.cards.security.twoFactor.activeStatus')}</p>
-                                                </div>
-                                                <p className="text-[12px] text-muted-foreground mt-1">
-                                                    {t('settings.cards.security.twoFactor.activeDescription')}
-                                                </p>
-                                            </div>
-                                        )}
-                                    </div>
-                                ) : (
-                                    <div className="py-4 text-destructive flex flex-col items-center gap-2">
-                                        <ShieldAlert className="h-8 w-8" />
-                                        <p className="text-[13px]">{twoFAError || t('settings.cards.security.twoFactor.loadFailed')}</p>
-                                    </div>
-                                )}
-                            </div>
-                        </motion.div>
-                    )}
-                </AnimatePresence>
+                <TwoFactorSettings requestInput={requestInput} />
             </SettingsSection>
             </SettingsWorkspace>}
 

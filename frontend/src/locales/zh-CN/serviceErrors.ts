@@ -20,6 +20,10 @@ export const serviceErrors = {
     durationSeconds: '{{seconds}} 秒',
   },
   auth: {
+    statusFailed: '暂时无法确认登录状态，请检查网络和服务后重试。',
+    logoutFailed: '未能确认退出，当前会话可能仍然有效。请重试。',
+    invalidTotp: '验证码不正确，请输入验证器中最新的 6 位数字。',
+    invalidCurrentPassword: '当前管理员密码不正确，请重试。',
     setupFailed: '初始化失败', loginFailed: '登录失败', verificationFailed: '验证失败',
     changePasswordFailed: '修改密码失败', revokeSessionsFailed: '退出所有设备失败',
     getTwoFactorInfoFailed: '获取 2FA 信息失败', activateTwoFactorFailed: '激活失败', disableTwoFactorFailed: '禁用失败',

@@ -5,22 +5,22 @@ import { useTranslation } from 'react-i18next'
 import { LoginPage } from './components/pages/LoginPage'
 import { IndeterminateSpinner } from './components/ui/IndeterminateSpinner'
 import { useAuthSession } from './hooks/useAuthSession'
-import { createBrowserFileQueryCache } from './services/fileQueryCache'
+import { clearBrowserFileQueryCache } from './services/fileQueryCache'
 import './i18n'
 
 const Workspace = lazy(() => import('./App'))
-const clearFileCache = () => createBrowserFileQueryCache().invalidate()
 
 function Session() {
   const { t } = useTranslation()
-  const session = useAuthSession(clearFileCache)
+  const session = useAuthSession(clearBrowserFileQueryCache)
   const loading = <div className="min-h-screen flex items-center justify-center bg-background">
     <IndeterminateSpinner label={t('auth.signingIn')} size="lg" />
   </div>
 
-  if (session.authChecking) return loading
-  if (!session.isAuthenticated) {
+  if (session.phase === 'checking') return loading
+  if (session.phase !== 'authenticated') {
     return <LoginPage onLogin={session.login} onSetup={session.setup} setupRequired={session.setupRequired}
+      onRetryStatus={session.phase === 'unavailable' ? session.retry : undefined}
       telegramPinRequired={session.telegramPinRequired} />
   }
   return <Suspense fallback={loading}>

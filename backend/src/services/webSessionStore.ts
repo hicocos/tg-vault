@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 export interface WebSessionRepository {
     insert(tokenHash: string, expiresAt: Date): Promise<void>;
-    find(tokenHash: string): Promise<{ expiresAt: Date } | null>;
+    find(tokenHash: string | null): Promise<{ setupRequired: boolean; expiresAt: Date | null }>;
     remove(tokenHash: string): Promise<void>;
 }
 
@@ -17,14 +17,17 @@ export function createWebSessionStore(repository: WebSessionRepository) {
             await repository.insert(hashToken(token), expiresAt);
             return { token, expiresAt };
         },
-        async verify(token: string, now = new Date()): Promise<boolean> {
-            const session = await repository.find(hashToken(token));
-            if (!session) return false;
-            if (now >= new Date(session.expiresAt)) {
-                await repository.remove(hashToken(token));
-                return false;
+        async status(token: string | undefined, now = new Date()) {
+            const tokenHash = token ? hashToken(token) : null;
+            const session = await repository.find(tokenHash);
+            if (session.setupRequired) return 'setup';
+            if (!tokenHash) return 'missing';
+            if (!session.expiresAt) return 'invalid';
+            if (now >= session.expiresAt) {
+                await repository.remove(tokenHash);
+                return 'invalid';
             }
-            return true;
+            return 'authenticated';
         },
         revoke(token: string): Promise<void> {
             return repository.remove(hashToken(token));

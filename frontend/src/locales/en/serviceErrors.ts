@@ -9,6 +9,10 @@ export const serviceErrors = {
     durationMinutesSeconds: '{{minutes}} min {{seconds}} sec', durationMinutes: '{{minutes}} min', durationSeconds: '{{seconds}} sec',
   },
   auth: {
+    statusFailed: 'Could not check your session. Check your connection and try again.',
+    logoutFailed: 'Could not confirm sign-out. Your session may still be active. Try again.',
+    invalidTotp: 'Incorrect code. Enter the latest six-digit code from your authenticator app.',
+    invalidCurrentPassword: 'Incorrect administrator password. Try again.',
     setupFailed: 'Setup failed', loginFailed: 'Sign-in failed', verificationFailed: 'Verification failed', changePasswordFailed: 'Could not change the password',
     revokeSessionsFailed: 'Could not sign out all devices', getTwoFactorInfoFailed: 'Could not load two-factor authentication details',
     activateTwoFactorFailed: 'Could not enable two-factor authentication', disableTwoFactorFailed: 'Could not disable two-factor authentication',

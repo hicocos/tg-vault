@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Eye, EyeOff, ArrowRight, AlertCircle, ShieldCheck, ArrowLeft, Lock as LockKeyhole, Monitor } from '../ui/icons';
-import { authService } from '../../services/auth';
 import { IndeterminateSpinner } from '../ui/IndeterminateSpinner';
 import { LanguageToggle } from '../ui/LanguageToggle';
 import { normalizeLocale } from '../../i18n/registry';
@@ -9,9 +8,10 @@ import { useTheme } from '../../hooks/useTheme';
 import '../layout/shell.css';
 
 interface LoginPageProps {
-    onLogin: (password: string) => Promise<{ success: boolean; error?: string; requiresTOTP?: boolean }>;
+    onLogin: (password: string, totpToken?: string) => Promise<{ success: boolean; error?: string; requiresTOTP?: boolean }>;
     setupRequired?: boolean;
     telegramPinRequired?: boolean;
+    onRetryStatus?: () => void;
     onSetup?: (webPassword: string, telegramPin?: string) => Promise<{ success: boolean; error?: string }>;
 }
 
@@ -21,7 +21,7 @@ const loginCopy = {
     ru: { console: 'УПРАВЛЕНИЕ ФАЙЛАМИ', account: 'ДОСТУП К АККАУНТУ', setup: 'ПЕРВЫЙ ЗАПУСК', signIn: 'Вход администратора', create: 'Создание администратора', security: 'Не сохраняйте пароль на общедоступном устройстве.' },
 };
 
-export const LoginPage = ({ onLogin, setupRequired = false, telegramPinRequired = false, onSetup }: LoginPageProps) => {
+export const LoginPage = ({ onLogin, setupRequired = false, telegramPinRequired = false, onSetup, onRetryStatus }: LoginPageProps) => {
     const { t, i18n } = useTranslation();
     const { theme, setTheme } = useTheme();
     const copy = loginCopy[normalizeLocale(i18n.resolvedLanguage || i18n.language)];
@@ -110,12 +110,10 @@ export const LoginPage = ({ onLogin, setupRequired = false, telegramPinRequired 
         setError('');
 
         try {
-            const result = await authService.verifyTOTP(password, totpToken);
+            const result = await onLogin(password, totpToken);
             if (!result.success) {
                 setError(result.error || t('login.errors.totpFailed'));
                 setLoading(false);
-            } else {
-                window.location.reload();
             }
         } catch {
             setError(t('login.errors.totpRequestFailed'));
@@ -148,9 +146,14 @@ export const LoginPage = ({ onLogin, setupRequired = false, telegramPinRequired 
             <section className="tv-login-card" aria-labelledby="login-title">
                 <span className="tv-login-eyebrow">{setupRequired ? copy.setup : copy.account}</span>
                 <h1 id="login-title">{setupRequired ? copy.create : step === 'password' ? copy.signIn : t('login.totpTitle')}</h1>
-                <p className="tv-login-intro">{setupRequired ? t('login.setupTitle') : step === 'password' ? t('login.passwordTitle') : t('login.totpHint')}</p>
+                {!onRetryStatus && <p className="tv-login-intro">{setupRequired ? t('login.setupTitle') : step === 'password' ? t('login.passwordTitle') : t('login.totpHint')}</p>}
 
-                {step === 'password' ? (
+                {onRetryStatus ? (
+                    <div className="tv-login-form">
+                        <div className="tv-login-error" role="alert"><AlertCircle size={16} aria-hidden="true" /><span>{t('errors.services.auth.statusFailed')}</span></div>
+                        <button className="tv-login-submit" type="button" onClick={onRetryStatus}>{t('common.actions.retry')}</button>
+                    </div>
+                ) : step === 'password' ? (
                     <form key="password-step" className="tv-login-form" onSubmit={handlePasswordSubmit} aria-busy={loading} noValidate>
                         {error && <div id="login-error" className="tv-login-error" role="alert"><AlertCircle size={16} aria-hidden="true" /><span>{error}</span></div>}
                         <div className="tv-login-field">

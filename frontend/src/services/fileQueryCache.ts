@@ -13,10 +13,9 @@ export interface KeyValueStorage {
     removeItem(key: string): void;
 }
 
-interface CacheEnvelope {
-    version: 1;
+interface CacheEntry {
     savedAt: number;
-    entries: Record<string, { savedAt: number; snapshot: FileQuerySnapshot }>;
+    snapshot?: FileQuerySnapshot;
 }
 
 interface FileQueryCacheOptions {
@@ -35,7 +34,7 @@ export class FileQueryCache {
     private readonly ttlMs: number;
     private readonly maxEntries: number;
     private readonly storageKey: string;
-    private entries = new Map<string, { savedAt: number; snapshot: FileQuerySnapshot }>();
+    private readonly entries = new Map<string, CacheEntry>();
 
     constructor(options: FileQueryCacheOptions = {}) {
         this.storage = options.storage ?? null;
@@ -50,30 +49,62 @@ export class FileQueryCache {
         const entry = this.entries.get(key);
         if (!entry) return null;
         if (this.now() - entry.savedAt > this.ttlMs) {
-            this.entries.delete(key);
-            this.persist();
+            this.remove(key);
             return null;
         }
-        // Refresh insertion order so frequently used routes survive the bounded eviction.
+        // 刷新页面只恢复索引，访问某个目录时再解析它的文件列表。
+        if (!entry.snapshot) {
+            try {
+                const raw = this.storage?.getItem(this.pageKey(key));
+                const snapshot = raw && JSON.parse(raw);
+                if (Array.isArray(snapshot?.files) && Array.isArray(snapshot?.folders)) entry.snapshot = snapshot;
+            } catch { /* 当前页缓存损坏或浏览器禁用了存储。 */ }
+            if (!entry.snapshot) {
+                this.remove(key);
+                return null;
+            }
+        }
         this.entries.delete(key);
         this.entries.set(key, entry);
         return entry.snapshot;
     }
 
     set(key: string, snapshot: FileQuerySnapshot): void {
+        const savedAt = this.now();
         this.entries.delete(key);
-        this.entries.set(key, { savedAt: this.now(), snapshot });
-        while (this.entries.size > this.maxEntries) {
-            const oldest = this.entries.keys().next().value as string | undefined;
-            if (!oldest) break;
-            this.entries.delete(oldest);
+        this.entries.set(key, { savedAt, snapshot });
+        for (const [name, entry] of this.entries) {
+            if (savedAt - entry.savedAt > this.ttlMs || this.entries.size > this.maxEntries) this.remove(name);
         }
-        this.persist();
+        if (!this.storage || !this.entries.has(key)) return;
+        // 先记索引再写单页。即使配额不足，退出登录时也能按索引清理缓存。
+        try {
+            const index = Array.from(this.entries, ([name, entry]) => [name, entry.savedAt]);
+            this.storage.setItem(this.storageKey, JSON.stringify(index));
+            this.storage.setItem(this.pageKey(key), JSON.stringify(snapshot));
+        } catch {
+            // 避免下次刷新误用同名旧页；保留内存里的最新结果。
+            this.removeStoredPage(key);
+        }
     }
 
     invalidate(): void {
+        for (const key of this.entries.keys()) this.removeStoredPage(key);
         this.entries.clear();
-        this.storage?.removeItem(this.storageKey);
+        try { this.storage?.removeItem(this.storageKey); } catch { /* Storage access can be disabled. */ }
+    }
+
+    private pageKey(key: string) {
+        return `${this.storageKey}:${key}`;
+    }
+
+    private removeStoredPage(key: string) {
+        try { this.storage?.removeItem(this.pageKey(key)); } catch { /* Storage access can be disabled. */ }
+    }
+
+    private remove(key: string) {
+        this.entries.delete(key);
+        this.removeStoredPage(key);
     }
 
     private restore(): void {
@@ -81,27 +112,34 @@ export class FileQueryCache {
         try {
             const raw = this.storage.getItem(this.storageKey);
             if (!raw) return;
-            const envelope = JSON.parse(raw) as CacheEnvelope;
-            if (envelope.version !== 1 || !envelope.entries || typeof envelope.entries !== 'object') return;
+            const index = JSON.parse(raw);
+            if (!Array.isArray(index)) return this.invalidate();
             const now = this.now();
-            for (const [key, entry] of Object.entries(envelope.entries)) {
-                if (entry && now - entry.savedAt <= this.ttlMs) this.entries.set(key, entry);
+            for (const [key, savedAt] of index) {
+                if (typeof key !== 'string') continue;
+                if (Number.isFinite(savedAt) && now - savedAt <= this.ttlMs && this.entries.size < this.maxEntries) {
+                    this.entries.set(key, { savedAt });
+                } else {
+                    this.removeStoredPage(key);
+                }
             }
         } catch {
-            this.storage.removeItem(this.storageKey);
+            this.invalidate();
         }
     }
+}
 
-    private persist(): void {
-        if (!this.storage) return;
-        try {
-            const entries = Object.fromEntries(this.entries);
-            const envelope: CacheEnvelope = { version: 1, savedAt: this.now(), entries };
-            this.storage.setItem(this.storageKey, JSON.stringify(envelope));
-        } catch {
-            // Browsing must continue when sessionStorage is unavailable or full.
+// 退出登录时也清理索引丢失或损坏后遗留的页面，保留其他功能的会话数据。
+export function clearBrowserFileQueryCache(): void {
+    try {
+        const storage = window.sessionStorage;
+        for (let i = storage.length - 1; i >= 0; i--) {
+            const key = storage.key(i);
+            if (key === DEFAULT_STORAGE_KEY || key?.startsWith(`${DEFAULT_STORAGE_KEY}:`)) {
+                storage.removeItem(key);
+            }
         }
-    }
+    } catch { /* 浏览器可能禁止访问会话存储。 */ }
 }
 
 export function createBrowserFileQueryCache(): FileQueryCache {

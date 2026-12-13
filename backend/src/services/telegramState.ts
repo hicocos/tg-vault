@@ -1,6 +1,6 @@
 import { query } from '../db/index.js';
 import type { QueryResult } from 'pg';
-import { getConfiguredTelegramAllowedUsers } from '../utils/authSettings.js';
+import { getConfiguredTelegramAllowedUsers, grantTelegramLogin } from '../utils/authSettings.js';
 import { ScopedInteractionMap } from './scopedInteractionMap.js';
 
 // Telegram User States
@@ -94,15 +94,11 @@ export async function loadAuthenticatedUsers(): Promise<void> {
     }
 }
 
-// Persist authenticated user to database
-export async function persistAuthenticatedUser(userId: number): Promise<void> {
-    try {
-        await query('INSERT INTO telegram_auth (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [userId]);
-        authenticatedUsers.set(userId, { authenticatedAt: new Date() });
-        console.log(`🤖 用户 ${userId} 已持久化到数据库`);
-    } catch (error) {
-        console.error('🤖 持久化用户失败:', error);
-    }
+// 提交认证成功后才更新缓存和向用户报告成功。
+export async function persistAuthenticatedUser(userId: number): Promise<boolean> {
+    if (!(await grantTelegramLogin(userId))) return false;
+    authenticatedUsers.set(userId, { authenticatedAt: new Date() });
+    return true;
 }
 
 // Fast cache-only check for legacy callers. Prefer isAuthenticatedAsync for command/callback authorization.

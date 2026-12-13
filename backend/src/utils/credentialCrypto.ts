@@ -39,8 +39,10 @@ function getCredentialSecret(): string {
     return secret;
 }
 
+// 密钥在进程启动时确定。按需派生一次，避免每次解密设置都同步读盘。
+let credentialKey: Buffer | undefined;
 function getKey(): Buffer {
-    return crypto.createHash('sha256').update(getCredentialSecret()).digest();
+    return credentialKey ??= crypto.createHash('sha256').update(getCredentialSecret()).digest();
 }
 
 export function isEncryptedCredential(value: unknown): value is string {

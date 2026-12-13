@@ -2,60 +2,61 @@ import { Router, Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { TOKEN_EXPIRY } from '../utils/config.js';
 import { query } from '../db/index.js';
-import { createWebSessionStore } from '../services/webSessionStore.js';
-import { generateSignature, type SignedUrlType } from '../middleware/signedUrl.js';
+import { createWebSessionStore, hashWebSessionToken } from '../services/webSessionStore.js';
+import { generateSignature, MAX_SIGNED_URL_EXPIRES_IN_SECONDS, normalizeSignedUrlType } from '../middleware/signedUrl.js';
+import { isUuid } from '../utils/typeGuards.js';
 import { rateLimit } from 'express-rate-limit';
-import { is2FAEnabled, verifyTOTP, generateOTPAuthUrl, activate2FA, disable2FA, getClientIP, get2FAReadiness } from '../utils/security.js';
+import { is2FAEnabled, verifyTOTP, begin2FASetup, activate2FA, disable2FA, getClientIP, get2FAReadiness } from '../utils/security.js';
 import { UAParser } from 'ua-parser-js';
 import axios from 'axios';
 import { sendSecurityNotification } from '../services/telegramBot.js';
-import { changeWebPasswordAndRevokeSessions, createInitialAdminCredentials, isInitialSetupRequired, validateTelegramPin, validateWebPassword, verifyWebPassword } from '../utils/authSettings.js';
+import { changeWebPasswordAndRevokeSessions, createInitialAdminCredentials, findAdminSession, isInitialSetupRequired, validateTelegramPin, validateWebPassword, verifyWebPassword } from '../utils/authSettings.js';
 import { shouldUseSecureCookie } from '../utils/cookieSecurity.js';
 import { getEffectiveTelegramBotConfig } from '../services/telegramBotConfig.js';
+import { isPrivateAddress } from '../utils/networkSecurity.js';
 
-// 导入可能需要的辅助函数
 async function getIPLocation(ip: string) {
+    const address = ip.replace(/^::ffff:(?=\d+\.)/i, '');
+    if (address === '::1' || address === '127.0.0.1') return '本地回环';
+    if (isPrivateAddress(address)) return '内网或保留地址';
     try {
-        if (ip === '::1' || ip === '127.0.0.1') return '本地回环';
-        const response = await axios.get(`http://ip-api.com/json/${ip}?lang=zh-CN`);
+        const response = await axios.get(`http://ip-api.com/json/${encodeURIComponent(address)}?lang=zh-CN`, {
+            signal: AbortSignal.timeout(2500),
+            maxRedirects: 0,
+            maxContentLength: 8192,
+        });
         if (response.data.status === 'success') {
             return `${response.data.country} ${response.data.regionName} ${response.data.city} (${response.data.isp})`;
         }
-    } catch (e) {
-        console.error('获取 IP 位置失败:', e);
+    } catch {
+        console.warn('无法获取登录地区，将继续发送登录提醒');
     }
     return '未知位置';
 }
 
-async function sendLoginNotification(req: Request) {
+async function buildLoginDetails(req: Request) {
     const ip = getClientIP(req);
     const ua = new UAParser(req.headers['user-agent']).getResult();
-    const location = await getIPLocation(ip);
     const beijingTime = new Date().toLocaleString('zh-CN', {
         timeZone: 'Asia/Shanghai',
         hour12: false
     }).replace(/\//g, '-') + ' (中国/上海)';
 
-    // 发送安全通知
-    await sendSecurityNotification({
+    return {
         time: beijingTime,
-        location,
+        location: await getIPLocation(ip),
         device: `${ua.browser.name || '未知'} ${ua.browser.version || ''} on ${ua.os.name || '未知'} ${ua.os.version || ''}`,
         ip,
-    });
+    };
 }
 
 const router = Router();
-const SIGNED_URL_TYPES = new Set<SignedUrlType>(['preview', 'thumbnail', 'download']);
-const MAX_SIGNED_URL_EXPIRES_IN_SECONDS: Record<SignedUrlType, number> = {
-    thumbnail: 24 * 60 * 60,
-    preview: 60 * 60,
-    download: 60 * 60,
-};
 
-function normalizeSignedUrlType(value: unknown): SignedUrlType | null {
-    if (typeof value !== 'string') return null;
-    return SIGNED_URL_TYPES.has(value as SignedUrlType) ? value as SignedUrlType : null;
+// Express 4 不会自动将被拒绝的 Promise 交给错误中间件。
+function authEndpoint(action: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) {
+    return (req: Request, res: Response, next: NextFunction) => {
+        void action(req, res, next).catch(next);
+    };
 }
 
 export function getAuthToken(req: Request): string | undefined {
@@ -63,7 +64,12 @@ export function getAuthToken(req: Request): string | undefined {
     if (headerToken) return headerToken;
     const cookieHeader = req.headers.cookie || '';
     const match = cookieHeader.split(';').map(v => v.trim()).find(v => v.startsWith('tg_vault_token='));
-    return match ? decodeURIComponent(match.slice('tg_vault_token='.length)) : undefined;
+    if (!match) return undefined;
+    try {
+        return decodeURIComponent(match.slice('tg_vault_token='.length));
+    } catch {
+        return undefined;
+    }
 }
 
 function setAuthCookie(res: Response, token: string, expiresAt: Date) {
@@ -89,10 +95,7 @@ const sessionStore = createWebSessionStore({
             [tokenHash, expiresAt],
         );
     },
-    find: async tokenHash => {
-        const result = await query('SELECT expires_at FROM web_sessions WHERE token_hash = $1', [tokenHash]);
-        return result.rows[0] ? { expiresAt: new Date(result.rows[0].expires_at) } : null;
-    },
+    find: findAdminSession,
     remove: async tokenHash => { await query('DELETE FROM web_sessions WHERE token_hash = $1', [tokenHash]); },
 });
 
@@ -111,7 +114,7 @@ async function issueSession(req: Request, res: Response) {
     const expiresAt = new Date(Date.now() + TOKEN_EXPIRY);
     // Hash the session token before persistence/logging so a database leak does not expose live cookies.
     const { token } = await sessionStore.issue(expiresAt);
-    sendLoginNotification(req).catch(error => console.warn('发送登录通知失败:', error));
+    sendSecurityNotification(() => buildLoginDetails(req)).catch(error => console.warn('发送登录通知失败:', error));
     setAuthCookie(res, token, expiresAt);
     res.json({
         success: true,
@@ -119,15 +122,22 @@ async function issueSession(req: Request, res: Response) {
     });
 }
 
-// 登录频率限制：15分钟内最多5次尝试
-const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 5,
-    message: { error: '尝试次数过多，请 15 分钟后再试' },
-    standardHeaders: true,
-    legacyHeaders: false,
-    keyGenerator: (req: Request) => getClientIP(req),
-});
+// 仅统计输入无效和认证失败，排除正常的两步登录、绑定过期、并发冲突及服务端故障。
+function authenticationLimiter(error: string) {
+    return rateLimit({
+        windowMs: 15 * 60 * 1000,
+        limit: 5,
+        skipSuccessfulRequests: true,
+        requestWasSuccessful: (_req, res) => ![400, 401, 403].includes(res.statusCode),
+        message: { error },
+        standardHeaders: true,
+        legacyHeaders: false,
+    });
+}
+
+// 已登录的密码确认与验证码共用失败次数，避免影响正常登录。
+const loginLimiter = authenticationLimiter('尝试次数过多，请 15 分钟后再试');
+const credentialLimiter = authenticationLimiter('验证次数过多，请 15 分钟后再试');
 
 router.post('/setup', loginLimiter, async (req: Request, res: Response) => {
     try {
@@ -147,19 +157,19 @@ router.post('/setup', loginLimiter, async (req: Request, res: Response) => {
         if (error instanceof Error && error.message.includes('管理员密码已创建')) {
             return res.status(409).json({ error: '管理员密码已创建' });
         }
-        res.status(500).json({ error: error instanceof Error ? error.message : '初始化管理员失败' });
+        res.status(500).json({ error: '初始化管理员失败' });
     }
 });
 
 // 登录接口
-router.post('/login', loginLimiter, async (req: Request, res: Response) => {
+router.post('/login', loginLimiter, authEndpoint(async (req, res) => {
     const { password } = req.body;
 
     if (await isInitialSetupRequired()) {
         return res.status(428).json({ error: '请先创建管理员密码', setupRequired: true });
     }
 
-    if (!password) {
+    if (typeof password !== 'string' || !password) {
         return res.status(400).json({ error: '请输入密码' });
     }
 
@@ -181,13 +191,13 @@ router.post('/login', loginLimiter, async (req: Request, res: Response) => {
     }
 
     await issueSession(req, res);
-});
+}));
 
 // TOTP 验证接口
-router.post('/verify-totp', loginLimiter, async (req: Request, res: Response) => {
+router.post('/verify-totp', loginLimiter, authEndpoint(async (req, res) => {
     const { password, totpToken } = req.body;
 
-    if (!password || !totpToken) {
+    if (typeof password !== 'string' || !password || typeof totpToken !== 'string' || !totpToken) {
         return res.status(400).json({ error: '参数不完整' });
     }
 
@@ -202,84 +212,72 @@ router.post('/verify-totp', loginLimiter, async (req: Request, res: Response) =>
     }
 
     await issueSession(req, res);
-});
+}));
 
-// 获取 2FA 设置二维码 (需要认证)
-router.get('/2fa-setup', requireAuth, async (req: Request, res: Response) => {
-    try {
-        const qrDataUrl = await generateOTPAuthUrl();
-        const enabled = await is2FAEnabled();
-        res.json({ qrDataUrl, enabled });
-    } catch (e) {
-        console.error('生成 2FA 二维码失败:', e);
-        res.status(500).json({ error: '生成二维码失败' });
-    }
-});
+// 打开安全设置只查询状态。显示绑定二维码前需要重新确认管理员密码。
+router.get('/2fa-setup', requireAuth, authEndpoint(async (_req, res) => {
+    res.json({ enabled: await is2FAEnabled() });
+}));
 
-// 激活 2FA (需要认证)
-router.post('/2fa-activate', requireAuth, async (req: Request, res: Response) => {
-    const { totpToken } = req.body;
-    if (!totpToken) return res.status(400).json({ error: '请输入验证码' });
+function setupOwner(req: Request): string {
+    return `web:${hashWebSessionToken(getAuthToken(req)!)}`;
+}
 
-    try {
-        if (await verifyTOTP(totpToken)) {
-            await activate2FA();
-            return res.json({ success: true, message: '2FA 已成功激活' });
-        }
-        res.status(401).json({ error: '验证码错误' });
-    } catch (e) {
-        console.error('激活 2FA 失败:', e);
-        res.status(500).json({ error: '激活失败' });
-    }
-});
-
-// 禁用 2FA (需要认证)
-router.post('/2fa-disable', requireAuth, async (req: Request, res: Response) => {
+const confirmPassword = authEndpoint(async (req, res, next) => {
     const { password } = req.body;
-    if (!password) return res.status(400).json({ error: '请输入密码验证' });
-
+    if (typeof password !== 'string' || !password) return res.status(400).json({ error: '请输入密码验证' });
     if (!(await verifyWebPassword(password))) {
-        return res.status(401).json({ error: '认证失败' });
+        return res.status(403).json({ code: 'INVALID_CURRENT_PASSWORD', error: '当前密码不正确' });
     }
-
-    try {
-        await disable2FA();
-        res.json({ success: true, message: '2FA 已禁用' });
-    } catch (e) {
-        console.error('禁用 2FA 失败:', e);
-        res.status(500).json({ error: '禁用失败' });
-    }
+    next();
 });
+
+router.post('/2fa-setup', requireAuth, credentialLimiter, confirmPassword, authEndpoint(async (req, res) => {
+    res.json(await begin2FASetup(setupOwner(req)));
+}));
+
+router.post('/2fa-activate', requireAuth, credentialLimiter, authEndpoint(async (req, res) => {
+    const { totpToken } = req.body;
+    if (typeof totpToken !== 'string' || !totpToken) return res.status(400).json({ error: '请输入验证码' });
+    const result = await activate2FA(setupOwner(req), totpToken);
+    if (result === 'expired') return res.status(409).json({ code: 'SETUP_EXPIRED', error: '绑定已失效，请重新设置' });
+    if (result === 'invalid') return res.status(403).json({ code: 'INVALID_TOTP', error: '验证码错误' });
+    res.json({ success: true, message: '2FA 已成功激活' });
+}));
+
+router.post('/2fa-disable', requireAuth, credentialLimiter, confirmPassword, authEndpoint(async (_req, res) => {
+    await disable2FA();
+    res.json({ success: true, message: '2FA 已禁用' });
+}));
 
 // 验证 Token
-router.get('/verify', async (req: Request, res: Response) => {
-    if (await isInitialSetupRequired()) {
+router.get('/verify', authEndpoint(async (req, res) => {
+    const status = await sessionStore.status(getAuthToken(req));
+    if (status === 'setup') {
         return res.status(428).json({ valid: false, setupRequired: true, error: '请先创建管理员密码' });
     }
-    const token = getAuthToken(req);
-
-    if (!token) {
+    if (status === 'missing') {
         return res.status(401).json({ valid: false, error: '未提供 Token' });
     }
 
-    if (!(await sessionStore.verify(token))) {
+    if (status !== 'authenticated') {
         return res.status(401).json({ valid: false, error: 'Token 已过期' });
     }
 
     res.json({ valid: true });
-});
+}));
 
 // 登出接口
-router.post('/logout', async (req: Request, res: Response) => {
+router.post('/logout', authEndpoint(async (req, res) => {
     const token = getAuthToken(req);
     if (token) {
         await sessionStore.revoke(token);
     }
     clearAuthCookie(res);
     res.json({ success: true });
-});
+}));
 
-router.post('/change-password', requireAuth, async (req: Request, res: Response) => {
+router.post('/change-password', requireAuth, credentialLimiter, async (req: Request, res: Response) => {
     const { currentPassword, newPassword } = req.body || {};
     if (typeof currentPassword !== 'string' || !currentPassword) {
         return res.status(400).json({ error: '请输入当前密码' });
@@ -292,7 +290,7 @@ router.post('/change-password', requireAuth, async (req: Request, res: Response)
         res.json({ success: true, sessionsRevoked: true, message: '密码已修改，所有设备需要重新登录' });
     } catch (error) {
         const message = error instanceof Error ? error.message : '修改密码失败';
-        if (message === '当前密码不正确') return res.status(403).json({ error: message });
+        if (message === '当前密码不正确') return res.status(403).json({ code: 'INVALID_CURRENT_PASSWORD', error: message });
         if (/不能与|至少需要|过长/.test(message)) return res.status(400).json({ error: message });
         console.error('修改管理员密码失败:', error);
         res.status(500).json({ error: '修改密码失败' });
@@ -315,22 +313,20 @@ router.post('/revoke-all', requireAuth, async (_req: Request, res: Response) => 
 });
 
 // 检查认证初始化状态
-router.get('/status', async (_req: Request, res: Response) => {
-    const setupRequired = await isInitialSetupRequired();
+router.get('/status', authEndpoint(async (req, res) => {
+    const status = await sessionStore.status(getAuthToken(req));
+    const setupRequired = status === 'setup';
     const telegramPinRequired = setupRequired && (await getEffectiveTelegramBotConfig()).configured;
-    res.json({
-        setupRequired,
-        passwordRequired: true,
-        telegramPinRequired,
-    });
-});
+    const authenticated = status === 'authenticated';
+    res.json({ setupRequired, passwordRequired: true, telegramPinRequired, authenticated });
+}));
 
 // 生成签名 URL (需要认证)
 router.post('/sign-url', requireAuth, (req: Request, res: Response) => {
     const { fileId, expiresIn = 300, type = 'preview' } = req.body; // 默认 5 分钟有效期
 
-    if (!fileId) {
-        return res.status(400).json({ error: '缺少 fileId' });
+    if (!isUuid(fileId)) {
+        return res.status(400).json({ error: '文件 ID 无效' });
     }
 
     const signedType = normalizeSignedUrlType(type);
@@ -338,8 +334,8 @@ router.post('/sign-url', requireAuth, (req: Request, res: Response) => {
         return res.status(400).json({ error: '签名类型无效' });
     }
 
-    const expiresInSeconds = Math.floor(Number(expiresIn));
-    if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) {
+    const expiresInSeconds = typeof expiresIn === 'string' ? Number(expiresIn) : expiresIn;
+    if (!Number.isSafeInteger(expiresInSeconds) || expiresInSeconds <= 0) {
         return res.status(400).json({ error: '过期时间无效' });
     }
 
@@ -366,19 +362,19 @@ router.post('/sign-url', requireAuth, (req: Request, res: Response) => {
 
 // 认证中间件
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
-    if (await isInitialSetupRequired()) {
-        return res.status(428).json({ error: '请先创建管理员密码', setupRequired: true });
-    }
-
-    // 优先从 Authorization header 获取 token
-    let token = getAuthToken(req);
-
-    if (!token) {
-        return res.status(401).json({ error: '未授权访问' });
-    }
-
-    if (!(await sessionStore.verify(token))) {
-        return res.status(401).json({ error: 'Token 已过期，请重新登录' });
+    try {
+        const status = await sessionStore.status(getAuthToken(req));
+        if (status === 'setup') {
+            return res.status(428).json({ error: '请先创建管理员密码', setupRequired: true });
+        }
+        if (status === 'missing') {
+            return res.status(401).json({ error: '未授权访问' });
+        }
+        if (status !== 'authenticated') {
+            return res.status(401).json({ error: 'Token 已过期，请重新登录' });
+        }
+    } catch (error) {
+        return next(error);
     }
 
     next();

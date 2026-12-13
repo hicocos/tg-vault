@@ -14,8 +14,9 @@ export const securityCards = {
   signOutCurrent: { title: '退出当前设备', description: '立即撤销当前浏览器的登录会话。', action: '退出' },
   signOutAll: { title: '退出所有设备', description: "结束所有设备的网页登录会话，包括当前浏览器。", action: '全部退出', confirmation: '确定退出所有设备吗？当前浏览器也需要重新登录。', failed: '退出所有设备失败' },
   twoFactor: {
-    title: '双重验证 (2FA)', description: "登录时需输入 TOTP 验证码。支持 Google Authenticator、Authy 等验证器。", enabled: '已启用', loading: '加载中...', hide: '隐藏设置', reconfigure: '重新配置', setup: '立即设置', disable: '禁用',
-    scanTitle: '1. 扫描二维码', scanDescription: '使用您的 2FA App（如 Google Authenticator）扫描此二维码。', verifyTitle: '2. 验证并激活', verifyDescription: '输入 App 生成的 6 位验证码以确认设置。', activating: '激活中...', activate: '验证激活', activeStatus: '状态：已激活', activeDescription: "登录时需输入验证器生成的验证码。", loadFailed: '无法加载 2FA 信息', verificationFailed: '验证失败', disablePrompt: "输入管理员密码以禁用双重验证：", disableTitle: '禁用双重验证', disableFailed: '禁用失败', qrAlt: '2FA 二维码',
+    title: '双重验证 (2FA)', description: "登录时需输入 TOTP 验证码。支持 Google Authenticator、Authy 等验证器。", enabled: '已启用', loading: '加载中...', hide: '隐藏设置', setup: '立即设置', disable: '禁用',
+    setupPrompt: '请输入管理员密码以开始设置双重验证。', configured: '服务器已配置 TOTP 密钥，请使用对应的验证器。', expired: '本次绑定已失效，请重新设置。',
+    scanTitle: '1. 扫描二维码', scanDescription: '使用您的 2FA App（如 Google Authenticator）扫描此二维码。', verifyTitle: '2. 验证并激活', verifyDescription: '请在 15 分钟内输入验证器生成的 6 位验证码。', activating: '激活中...', activate: '验证激活', loadFailed: '无法加载 2FA 信息', verificationFailed: '验证失败', disablePrompt: "输入管理员密码以禁用双重验证：", disableTitle: '禁用双重验证', disableFailed: '禁用失败', qrAlt: '2FA 二维码',
   },
   unsafeWebdav: {
     title: '允许内网和不安全的 WebDAV 地址', description: "允许内网、回环、保留地址和 HTTP，可能导致 SSRF、内网服务暴露及明文传输。", highRisk: '高风险模式', recommendedOff: '推荐：关闭', saving: '保存中', enabled: '已开启', disabled: '已关闭',
@@ -60,7 +61,7 @@ export const remainingPages = {
         "enterCurrentPin": "输入当前 4 位 PIN",
         "enterWebPassword": "输入网页管理员密码",
         "countSuffix": "个",
-        "allowlistDescription": "输入允许通过 Telegram Bot PIN 登录的 user id，多个用英文逗号、空格或换行分隔。空列表会拒绝所有用户；首次无人认证时，首个正确输入 PIN 的用户会自动加入。",
+        "allowlistDescription": "输入允许使用 Bot 的 Telegram 用户 ID，多个 ID 用英文逗号、空格或换行分隔。仅当列表为空且没有已认证用户时，首个在私聊中完成全部登录验证的用户会自动加入。",
         "getUserIdPrefix": "获取 user id：让用户在 Telegram 私聊",
         "getUserIdSuffix": "查看 Id。",
         "switchUse": "切换使用",
