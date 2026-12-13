@@ -169,7 +169,15 @@ def verify_platform(repository, descriptor, platform, manifest):
     os_name, arch = platform.split("/")
     require(image.get("Os") == os_name and image.get("Architecture") == arch,
             f"Downloaded image architecture does not match {platform}")
-    require(image.get("Id") == config["digest"], "Downloaded image config digest disagrees with index child")
+    # The classic image store uses the config digest as the local ID. The
+    # containerd store can use the platform manifest digest for the same pull.
+    image_id = image.get("Id")
+    if image_id != config["digest"]:
+        local = image.get("Descriptor")
+        require(isinstance(local, dict) and image_id == local.get("digest") == descriptor["digest"]
+                and local.get("mediaType") == descriptor["mediaType"]
+                and reference in (image.get("RepoDigests") or []),
+                "Downloaded image identity disagrees with the indexed platform manifest")
     labels = (image.get("Config") or {}).get("Labels") or {}
     require(isinstance(labels, dict), "Image config labels are not an object")
     expected = {
@@ -179,7 +187,7 @@ def verify_platform(repository, descriptor, platform, manifest):
     }
     for key, value in expected.items():
         require(labels.get(key) == value, f"{repository}/{platform} has incorrect {key}")
-    return {"reference": reference, "config_digest": config["digest"], "labels": expected}
+    return {"reference": reference, "config_digest": config["digest"], "image_id": image_id, "labels": expected}
 
 
 def verify(manifest, selected_platform=None):

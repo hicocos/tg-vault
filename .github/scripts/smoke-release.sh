@@ -6,7 +6,7 @@ set -Eeuo pipefail
 umask 077
 
 if [[ $# -ne 2 ]]; then
-  echo 'Usage: smoke-release.sh MANIFEST_PATH linux/amd64|linux/arm64' >&2
+  echo 'Usage: smoke-release.sh MANIFEST_PATH|--local linux/amd64|linux/arm64' >&2
   exit 2
 fi
 manifest=$1
@@ -101,25 +101,40 @@ trap 'cleanup $?' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-python3 "$script_dir/check-images.py" --manifest "$manifest" --platform "$platform" > "$log_dir/image-check.json"
-fields_text=$(python3 - "$log_dir/image-check.json" "$platform" <<'PY'
+if [[ "$manifest" == --local ]]; then
+  # The unprivileged branch build has no registry manifest yet.
+  version=$SOURCE_VERSION
+  backend_image=tg-vault-backend:ci
+  frontend_image=tg-vault-frontend:ci
+  local_image_id() {
+    local identity
+    identity=$(docker image inspect "$1" --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}')
+    [[ "$identity" == "$platform $SOURCE_REVISION $version" ]] || { echo "Unexpected CI image: $1" >&2; return 1; }
+    docker image inspect "$1" --format '{{.Id}}'
+  }
+  backend_id=$(local_image_id "$backend_image")
+  frontend_id=$(local_image_id "$frontend_image")
+else
+  python3 "$script_dir/check-images.py" --manifest "$manifest" --platform "$platform" > "$log_dir/image-check.json"
+  fields_text=$(python3 - "$log_dir/image-check.json" "$platform" <<'PY'
 import json, sys
 report = json.load(open(sys.argv[1], encoding='utf-8'))
 assert report['verified'] is True
 for component in ('backend', 'frontend'):
     print(report['images'][component]['platforms'][sys.argv[2]]['reference'])
 for component in ('backend', 'frontend'):
-    print(report['images'][component]['platforms'][sys.argv[2]]['config_digest'])
+    print(report['images'][component]['platforms'][sys.argv[2]]['image_id'])
 print(report['version'])
 PY
-)
-mapfile -t fields <<< "$fields_text"
-[[ ${#fields[@]} -eq 5 ]]
-backend_image=${fields[0]}
-frontend_image=${fields[1]}
-backend_config=${fields[2]}
-frontend_config=${fields[3]}
-version=${fields[4]}
+  )
+  mapfile -t fields <<< "$fields_text"
+  [[ ${#fields[@]} -eq 5 ]]
+  backend_image=${fields[0]}
+  frontend_image=${fields[1]}
+  backend_id=${fields[2]}
+  frontend_id=${fields[3]}
+  version=${fields[4]}
+fi
 
 python3 - "$private_dir" <<'PY'
 import pathlib, secrets, sys
@@ -172,7 +187,7 @@ docker run --detach --pull=never --platform "$platform" --name "$backend" \
   --label "$label" --network "$network" --network-alias backend \
   --env-file "$private_dir/backend.env" --mount "type=volume,src=$app_volume,dst=/data" \
   "$backend_image" > "$log_dir/backend-start.log" 2>&1
-[[ $(docker container inspect --format '{{.Image}}' "$backend") == "$backend_config" ]]
+[[ $(docker container inspect --format '{{.Image}}' "$backend") == "$backend_id" ]]
 
 ready_script='fetch("http://127.0.0.1:51947/readyz",{signal:AbortSignal.timeout(5000)}).then(async r=>{const b=await r.json();if(r.status!==200||b.status!=="ready"||b.components?.dependencies?.ready!==true||b.components?.telegramBot?.configured!==false)throw Error("Backend dependencies are not ready");console.log(JSON.stringify(b))}).catch(e=>{console.error(e.message);process.exit(1)})'
 deadline=$((SECONDS + 240))
@@ -186,7 +201,7 @@ timeout 120s docker exec "$backend" node dist/scripts/database.js check > "$log_
 docker run --detach --pull=never --platform "$platform" --name "$frontend" \
   --label "$label" --network "$network" --network-alias frontend \
   --env PORT=51947 --env VITE_API_URL= "$frontend_image" > "$log_dir/frontend-start.log" 2>&1
-[[ $(docker container inspect --format '{{.Image}}' "$frontend") == "$frontend_config" ]]
+[[ $(docker container inspect --format '{{.Image}}' "$frontend") == "$frontend_id" ]]
 deadline=$((SECONDS + 120))
 until timeout 15s docker exec "$backend" node -e 'fetch("http://frontend/",{signal:AbortSignal.timeout(5000)}).then(r=>{if(r.status!==200)process.exit(1)}).catch(()=>process.exit(1))' > "$log_dir/frontend-ready.log" 2>&1; do
   [[ $(docker container inspect --format '{{.State.Running}}' "$frontend") == true ]]

@@ -41,7 +41,7 @@
 
 手动 release 必须从 `main` 工作流发起，tag 对应提交必须位于 `main` 的历史上。构建和晋级使用 tag 解析出的完整 SHA。镜像验收脚本固定在触发工作流时的提交，按本次清单中的 digest 检查镜像。这样修复验收脚本后可从 `main` 重新发起发布，无需移动 tag。晋级前和公开前再次核对远端 tag 未被移动。
 
-顶层权限是 `contents:read`。PR 和普通 CI 无 package 写权限；checkout 不持久化凭据；Actions 固定完整 commit SHA；Node 固定 `24.22.3`，runner 固定 `ubuntu-24.04`。SBOM 使用该 Node 工具链内的 `npm sbom`，不临时下载未指定版本的 npx 包。
+顶层权限是 `contents:read`。PR 和普通 CI 无 package 写权限；checkout 不持久化凭据；Actions 固定完整 commit SHA；Node 固定 `24.22.3`，runner 使用 Ubuntu 24.04。SBOM 使用该 Node 工具链内的 `npm sbom`，不临时下载未指定版本的 npx 包。
 
 ### 仓库设置的边界
 
@@ -199,7 +199,7 @@ bash -n deploy/install.sh deploy/install-runtime.sh .github/scripts/smoke-releas
 python3 deploy/release-manifest.py validate deploy/release-bootstrap.json
 ```
 
-main / PR 自动运行 schema、依赖审计、后端类型与构建、前端 lint 与构建，以及两个组件双架构构建；不登录 GHCR、不推送镜像或创建 Release。
+main / PR 自动运行 schema、依赖审计、后端类型与构建、前端 lint 与构建，以及 amd64 和 arm64 两套原生镜像构建。每个架构都在独立 runner 上启动空数据库和本地前后端镜像，执行与正式发布相同的迁移、页面和 API 检查。此阶段不登录 GHCR，不推送镜像或创建 Release。
 
 发布执行脚本、清单解析器或本验收工作流变更进入 main 时，会自动对当前已公开的配套镜像做验收。维护者也可单独运行以下工作流。它固定一次 Release 选择，在两个独立 runner 中使用临时数据库执行真实验收，只有 contents/packages 读取权限：
 
@@ -207,7 +207,7 @@ main / PR 自动运行 schema、依赖审计、后端类型与构建、前端 li
 gh workflow run release-verify.yml --ref main
 ```
 
-双平台运行验收在正式候选阶段执行。也可在已具备 QEMU/Buildx 的**独立测试机**上对一份有效 manifest 执行：
+正式候选阶段按清单中的 digest 校验镜像来源、平台和版本，再次执行双平台运行验收。也可在已具备 QEMU/Buildx 的**独立测试机**上对一份有效 manifest 执行：
 
 ```bash
 bash .github/scripts/smoke-release.sh /绝对路径/release-manifest.json linux/amd64
