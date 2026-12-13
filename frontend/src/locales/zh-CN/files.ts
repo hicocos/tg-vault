@@ -16,6 +16,8 @@ export const files = {
   fileCount_one: '{{count}} 个文件',
   fileCount_other: '{{count}} 个文件',
   previousBatch: '上一批',
+  folderPage: '文件夹分页',
+  jumpToFiles: '跳到文件',
   nextBatch: '下一批',
   loadedBatch: '已加载文件第 {{current}}/{{total}} 批',
   favoriteAdded: '已添加到收藏',
@@ -53,6 +55,7 @@ export const files = {
       renaming: '重命名中…', confirm: '确认',
     },
     move: {
+      search: '搜索目标文件夹', noResults: '没有匹配的文件夹',
       title: '移动到', subtitle: '选择目标文件夹位置', close: '关闭移动弹窗', currentLocation: '当前位置：',
       previewLoading: '正在检查最终路径和冲突…', previewFailed: '无法获取移动预览', finalPath: '最终路径：',
       impact: '将移动 {{folders}} 个目录、{{files}} 个文件（{{size}}）', moving: '正在移动…', confirm: '确认移动', failed: '移动失败',
@@ -83,6 +86,7 @@ export const files = {
       limitsLoading: '{{base}} · 上传限制加载中…', destination: '目标目录：{{destination}}', release: '放开以上传',
     },
     uploadQueue: {
+      rateLimited: '直传已达频率上限。未手动暂停的队列将在 {{time}} 自动继续。',
       label: '上传队列', processing: '正在处理上传队列', recoverable: '有上传等待恢复',
       currentFiles: "本次完成 {{completed}} / {{total}} 个文件", noBrowserUploads: '当前没有浏览器上传',
       serverSessions: "，{{count}} 项服务器上传任务", minimize: '最小化上传队列', unknownStorage: '未知存储',

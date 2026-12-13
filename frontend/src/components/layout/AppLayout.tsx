@@ -1,6 +1,4 @@
-import { aboutCopy } from '../pages/AboutPage';
 import React, { useEffect, useRef, useState } from "react";
-import { MotionConfig } from "framer-motion";
 import { Folder, Settings, Menu, X, Star, LogOut, ListChecks, ListFilter, Monitor, Moon, Sun, UploadCloud, ExternalLink, Sparkles, CircleHelp, Download, Network } from "../ui/icons";
 import { cn } from "../../lib/utils";
 import { useTranslation } from "react-i18next";
@@ -12,9 +10,9 @@ import { useTheme } from "../../hooks/useTheme";
 import "./shell.css";
 
 const shellCopy = {
-    'zh-CN': { workspace: '工作空间', management: '管理', console: '文件管理控制台', navigation: '主导航', skip: '跳到主要内容' },
-    en: { workspace: 'Workspace', management: 'Management', console: 'File management console', navigation: 'Main navigation', skip: 'Skip to main content' },
-    ru: { workspace: 'Рабочее пространство', management: 'Управление', console: 'Управление файлами', navigation: 'Основная навигация', skip: 'Перейти к содержимому' },
+    'zh-CN': { about: '关于', workspace: '工作空间', management: '管理', console: '文件管理控制台', navigation: '主导航', skip: '跳到主要内容' },
+    en: { about: 'About', workspace: 'Workspace', management: 'Management', console: 'File management console', navigation: 'Main navigation', skip: 'Skip to main content' },
+    ru: { about: 'О проекте', workspace: 'Рабочее пространство', management: 'Управление', console: 'Управление файлами', navigation: 'Основная навигация', skip: 'Перейти к содержимому' },
 };
 
 const ThemeSwitch = () => {
@@ -203,7 +201,7 @@ export const AppLayout = ({ children, activeCategory, onCategoryChange, storageS
         { id: "subscriptions", href: "/subscriptions", icon: ListFilter, label: t('sidebar.subscriptions') },
         { id: "mcp", href: "/ai-access", icon: Network, label: t("mcp.nav") },
         { id: "settings", href: "/settings/general", icon: Settings, label: t("sidebar.settings") },
-        { id: "about", href: "/about", icon: CircleHelp, label: aboutCopy[normalizeLocale(i18n.resolvedLanguage || i18n.language)].title },
+        { id: "about", href: "/about", icon: CircleHelp, label: copy.about },
     ];
     const currentLabel = categories.find(category => category.id === activeCategory)?.label || activeCategory;
     const navigateHome = (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -213,72 +211,70 @@ export const AppLayout = ({ children, activeCategory, onCategoryChange, storageS
     };
 
     return (
-        <MotionConfig reducedMotion="user">
-            <div className={cn('tv-shell tv-textured-canvas', !isSidebarOpen && 'is-sidebar-collapsed')}>
-                <a className="tv-skip-link" href="#main-content" inert={mobileOpen}>{copy.skip}</a>
-                {mobileOpen && <button type="button" className="tv-sidebar-overlay" tabIndex={-1} aria-label={t('sidebar.closeNavigation')} onClick={() => setIsMobileMenuOpen(false)} />}
-                <aside id="app-navigation" ref={sidebarRef} className={cn('tv-sidebar tv-textured-chrome', mobileOpen && 'is-open')}
-                    role={mobileOpen ? 'dialog' : undefined} aria-modal={mobileOpen || undefined} aria-label={copy.navigation}
-                    inert={!isDesktop && !mobileOpen} tabIndex={-1}>
-                    <div className="tv-sidebar-brand-row">
-                        <a href="/" onClick={navigateHome} className="tv-shell-brand" title={t('app.title')}>
-                            <img src="/logo-80.webp?v=logo15-482cd86d" alt="" width="38" height="38" decoding="async" />
-                            <span className="tv-brand-copy"><strong>{t('app.title')}</strong><small>{copy.console}</small></span>
-                        </a>
-                        <button ref={closeButtonRef} type="button" className="tv-icon-button tv-mobile-close" onClick={() => setIsMobileMenuOpen(false)} aria-label={t('sidebar.closeNavigation')} title={t('sidebar.closeNavigation')}><X size={18} aria-hidden="true" /></button>
+        <div className={cn('tv-shell tv-textured-canvas', !isSidebarOpen && 'is-sidebar-collapsed')}>
+            <a className="tv-skip-link" href="#main-content" inert={mobileOpen}>{copy.skip}</a>
+            {mobileOpen && <button type="button" className="tv-sidebar-overlay" tabIndex={-1} aria-label={t('sidebar.closeNavigation')} onClick={() => setIsMobileMenuOpen(false)} />}
+            <aside id="app-navigation" ref={sidebarRef} className={cn('tv-sidebar tv-textured-chrome', mobileOpen && 'is-open')}
+                role={mobileOpen ? 'dialog' : undefined} aria-modal={mobileOpen || undefined} aria-label={copy.navigation}
+                inert={!isDesktop && !mobileOpen} tabIndex={-1}>
+                <div className="tv-sidebar-brand-row">
+                    <a href="/" onClick={navigateHome} className="tv-shell-brand" title={t('app.title')}>
+                        <img src="/logo-80.webp?v=logo15-482cd86d" alt="" width="38" height="38" decoding="async" />
+                        <span className="tv-brand-copy"><strong>{t('app.title')}</strong><small>{copy.console}</small></span>
+                    </a>
+                    <button ref={closeButtonRef} type="button" className="tv-icon-button tv-mobile-close" onClick={() => setIsMobileMenuOpen(false)} aria-label={t('sidebar.closeNavigation')} title={t('sidebar.closeNavigation')}><X size={18} aria-hidden="true" /></button>
+                </div>
+                <nav className="tv-sidebar-nav" aria-label={copy.navigation}>
+                    <span className="tv-nav-group">{copy.workspace}</span>
+                    {categories.map(cat => (
+                        <React.Fragment key={cat.id}>
+                            {cat.id === 'mcp' && <span className="tv-nav-group">{copy.management}</span>}
+                            <SidebarItem {...cat} isActive={activeCategory === cat.id} onNavigate={onCategoryChange ? () => handleTabClick(cat.id) : undefined} />
+                        </React.Fragment>
+                    ))}
+                </nav>
+                <div className="tv-sidebar-bottom">
+                    <section className="tv-sidebar-storage" aria-label={t('sidebar.storage.uc')}>
+                        <StorageWidget stats={storageStats} />
+                    </section>
+                    <div className="tv-sidebar-preferences">
+                        <LanguageToggle compact />
+                        <button type="button" className="tv-icon-button tv-sidebar-collapse" onClick={() => setIsSidebarOpen(open => !open)} aria-label={isSidebarOpen ? t('sidebar.collapse') : t('sidebar.expand')} title={isSidebarOpen ? t('sidebar.collapse') : t('sidebar.expand')}><Menu size={18} aria-hidden="true" /></button>
                     </div>
-                    <nav className="tv-sidebar-nav" aria-label={copy.navigation}>
-                        <span className="tv-nav-group">{copy.workspace}</span>
-                        {categories.map(cat => (
-                            <React.Fragment key={cat.id}>
-                                {cat.id === 'mcp' && <span className="tv-nav-group">{copy.management}</span>}
-                                <SidebarItem {...cat} isActive={activeCategory === cat.id} onNavigate={onCategoryChange ? () => handleTabClick(cat.id) : undefined} />
-                            </React.Fragment>
-                        ))}
-                    </nav>
-                    <div className="tv-sidebar-bottom">
-                        <section className="tv-sidebar-storage" aria-label={t('sidebar.storage.uc')}>
-                            <StorageWidget stats={storageStats} />
-                        </section>
-                        <div className="tv-sidebar-preferences">
-                            <LanguageToggle compact />
-                            <button type="button" className="tv-icon-button tv-sidebar-collapse" onClick={() => setIsSidebarOpen(open => !open)} aria-label={isSidebarOpen ? t('sidebar.collapse') : t('sidebar.expand')} title={isSidebarOpen ? t('sidebar.collapse') : t('sidebar.expand')}><Menu size={18} aria-hidden="true" /></button>
-                        </div>
-                        <div className="tv-sidebar-theme"><span>{t('settings.general.theme')}</span><ThemeSwitch /></div>
-                        <button type="button" className="tv-sidebar-logout" title={t('sidebar.logout')} aria-label={t('sidebar.logout')} onClick={() => { setIsMobileMenuOpen(false); void onLogout?.(); }}>
-                            <LogOut size={18} aria-hidden="true" /><span>{t('sidebar.logout')}</span>
-                        </button>
-                    </div>
-                </aside>
+                    <div className="tv-sidebar-theme"><span>{t('settings.general.theme')}</span><ThemeSwitch /></div>
+                    <button type="button" className="tv-sidebar-logout" title={t('sidebar.logout')} aria-label={t('sidebar.logout')} onClick={() => { setIsMobileMenuOpen(false); void onLogout?.(); }}>
+                        <LogOut size={18} aria-hidden="true" /><span>{t('sidebar.logout')}</span>
+                    </button>
+                </div>
+            </aside>
 
-                {/* Preserve the main > scrolling div contract used by file browsing. */}
-                <main ref={mainRef} className="tv-workspace" inert={mobileOpen} tabIndex={-1}>
-                    <header data-testid="app-header" className="tv-topbar tv-textured-chrome min-w-0">
-                        <div className="tv-topbar-location">
-                            <button ref={menuButtonRef} type="button" className="tv-icon-button tv-mobile-menu" onClick={() => setIsMobileMenuOpen(true)} aria-controls="app-navigation" aria-expanded={mobileOpen} aria-label={t('sidebar.openNavigation')} title={t('sidebar.openNavigation')}><Menu size={21} aria-hidden="true" /></button>
-                            <div className="tv-desktop-breadcrumb"><span>{copy.workspace}</span><span aria-hidden="true">/</span><strong>{currentLabel}</strong></div>
-                            <div data-testid="mobile-brand" className="tv-mobile-brand min-w-0"><strong>{t('app.title')}</strong><span>{currentLabel}</span></div>
-                        </div>
-                        <div data-testid="header-actions" className="tv-header-actions shrink-0">
-                            <LanguageToggle compact className="max-[420px]:w-[120px] max-[420px]:shrink-0 max-[420px]:px-2 max-[420px]:[&_svg]:hidden max-[420px]:[&_select]:w-full max-[420px]:[&_select]:max-w-none" />
-                            <div className="max-[420px]:hidden"><HeaderThemeSwitch /></div>
-                        </div>
-                    </header>
-                    {showUpdateBanner && updateStatus && (
-                        <div className="tv-update-banner" role="status">
-                            <div className="tv-update-inner">
-                                <Sparkles size={18} aria-hidden="true" />
-                                <p><strong>{t('updates.bannerTitle', { latest: updateStatus.latestVersion })}</strong><span>{t('updates.bannerCurrent', { current: updateStatus.currentVersion })}</span></p>
-                                <a href={updateStatus.releaseUrl || undefined} target="_blank" rel="noopener noreferrer">{t('updates.viewRelease')}<ExternalLink size={14} aria-hidden="true" /></a>
-                                <button type="button" className="tv-icon-button" onClick={dismissUpdate} aria-label={t('updates.dismiss')} title={t('updates.dismiss')}><X size={16} aria-hidden="true" /></button>
-                            </div>
-                        </div>
-                    )}
-                    <div id="main-content" ref={scrollRef} className="tv-main-scroll flex-1 overflow-auto" tabIndex={-1}>
-                        <div className="tv-main-content">{children}</div>
+            {/* Preserve the main > scrolling div contract used by file browsing. */}
+            <main ref={mainRef} className="tv-workspace" inert={mobileOpen} tabIndex={-1}>
+                <header data-testid="app-header" className="tv-topbar tv-textured-chrome min-w-0">
+                    <div className="tv-topbar-location">
+                        <button ref={menuButtonRef} type="button" className="tv-icon-button tv-mobile-menu" onClick={() => setIsMobileMenuOpen(true)} aria-controls="app-navigation" aria-expanded={mobileOpen} aria-label={t('sidebar.openNavigation')} title={t('sidebar.openNavigation')}><Menu size={21} aria-hidden="true" /></button>
+                        <div className="tv-desktop-breadcrumb"><span>{copy.workspace}</span><span aria-hidden="true">/</span><strong>{currentLabel}</strong></div>
+                        <div data-testid="mobile-brand" className="tv-mobile-brand min-w-0"><strong>{t('app.title')}</strong><span>{currentLabel}</span></div>
                     </div>
-                </main>
-            </div>
-        </MotionConfig>
+                    <div data-testid="header-actions" className="tv-header-actions shrink-0">
+                        <LanguageToggle compact className="max-[420px]:w-[120px] max-[420px]:shrink-0 max-[420px]:px-2 max-[420px]:[&_svg]:hidden max-[420px]:[&_select]:w-full max-[420px]:[&_select]:max-w-none" />
+                        <div className="max-[420px]:hidden"><HeaderThemeSwitch /></div>
+                    </div>
+                </header>
+                {showUpdateBanner && updateStatus && (
+                    <div className="tv-update-banner" role="status">
+                        <div className="tv-update-inner">
+                            <Sparkles size={18} aria-hidden="true" />
+                            <p><strong>{t('updates.bannerTitle', { latest: updateStatus.latestVersion })}</strong><span>{t('updates.bannerCurrent', { current: updateStatus.currentVersion })}</span></p>
+                            <a href={updateStatus.releaseUrl || undefined} target="_blank" rel="noopener noreferrer">{t('updates.viewRelease')}<ExternalLink size={14} aria-hidden="true" /></a>
+                            <button type="button" className="tv-icon-button" onClick={dismissUpdate} aria-label={t('updates.dismiss')} title={t('updates.dismiss')}><X size={16} aria-hidden="true" /></button>
+                        </div>
+                    </div>
+                )}
+                <div id="main-content" ref={scrollRef} className="tv-main-scroll flex-1 overflow-auto" tabIndex={-1}>
+                    <div className="tv-main-content">{children}</div>
+                </div>
+            </main>
+        </div>
     );
 };

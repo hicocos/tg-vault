@@ -1,44 +1,40 @@
 import { MotionConfig } from 'framer-motion';
-import { AboutPage } from './components/pages/AboutPage';
 import { tr } from './i18n/runtime';
 import { useState, useMemo, useEffect, useLayoutEffect, useCallback, useRef, lazy, Suspense } from "react";
 import { AppLayout } from "./components/layout/AppLayout";
 import { BotOfflineNotice } from "./components/layout/BotOfflineNotice";
 import { Button } from "./components/ui/Button";
-import { FilesPage } from "./components/pages/FilesPage";
-import { type FolderData } from "./components/ui/FolderCard";
+import type { FolderData } from "./components/ui/FolderCard";
 import { Upload } from "./components/ui/icons";
-import { BulkActionToolbar } from "./components/ui/BulkActionToolbar";
 import { useTranslation } from "react-i18next";
-import { FileTypeFilter, type FileTypeCategory } from "./components/ui/FileTypeFilter";
-import { DeleteAlert } from "./components/ui/DeleteAlert";
-import { RenameModal } from "./components/ui/RenameModal";
-import { MoveModal } from "./components/ui/MoveModal";
-import { Notification, type NotificationType } from "./components/ui/Notification";
-import { fileApi, type BatchDeletePreview, type BatchDeleteResult, type ChunkUploadSession, type FileData, type FolderAggregation, type FileQueryOptions, type StorageConfig, type StorageStats as StorageStatsType, type UploadCapabilities } from "./services/api";
+import type { FileTypeCategory } from "./components/ui/FileTypeFilter";
+import type { NotificationType } from "./components/ui/Notification";
+import { fileApi, type BatchDeletePreview, type BatchDeleteResult, type ChunkUploadSession, type FileData, type FileQueryOptions, type StorageConfig, type StorageStats as StorageStatsType } from "./services/api";
 import { authService } from "./services/auth";
 import { isUnauthorizedError } from "./services/apiActionError";
-import type { QueueItem } from "./components/ui/UploadQueueModal";
-import { LatestRequest } from "./services/latestRequest";
-import { FileQueryController } from "./services/fileQueryController";
-import { createBrowserFileQueryCache, type FileQuerySnapshot } from "./services/fileQueryCache";
-import { BoundedUploadQueue } from "./services/boundedUploadQueue";
-import { createUploadTelemetry, updateUploadTelemetry } from "./services/uploadTelemetry";
+import { useUploadQueue } from "./hooks/useUploadQueue";
+import { useFileBrowser, useFolderPaths } from "./hooks/useFileBrowser";
+import { folderLeafName } from "./services/folderNavigation";
 import { describeFileViewState } from "./services/fileViewState";
-import { attachUploadSession, createUploadQueueInput, type UploadQueueInput } from "./services/uploadQueueInput";
-import { createUploadTargetSnapshot } from "./services/uploadTargetSnapshot";
+import { createUploadTargetSnapshot, uploadAccountName } from "./services/uploadTargetSnapshot";
 import { StorageStatisticsSynchronization } from "./services/storageStatisticsSynchronization";
-import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { appRouteHref, isFileCategory, parseAppRoute, routeForCategory, routeForSettings, type AppRoute } from "./services/appRoute";
 import type { SettingsSectionId } from "./components/pages/settingsSections";
 import { IndeterminateSpinner } from "./components/ui/IndeterminateSpinner";
 import { UploadCenter } from "./components/pages/UploadCenter";
-import { errorMessage, isErrorNamed } from "./services/unknownError";
+import { errorMessage } from "./services/unknownError";
 import { QB_CONFIG_CHANGED, qbittorrentClient } from './services/clients/qbittorrentClient';
 import type { QbConfig } from './services/clients/qbittorrentClient';
 
 const FILE_RENDER_WINDOW_SIZE = 200;
 
+const AboutPage = lazy(() => import("./components/pages/AboutPage").then(module => ({ default: module.AboutPage })));
+const FilesPage = lazy(() => import("./components/pages/FilesPage").then(module => ({ default: module.FilesPage })));
+const DeleteAlert = lazy(() => import("./components/ui/DeleteAlert").then(module => ({ default: module.DeleteAlert })));
+const RenameModal = lazy(() => import("./components/ui/RenameModal").then(module => ({ default: module.RenameModal })));
+const MoveModal = lazy(() => import("./components/ui/MoveModal").then(module => ({ default: module.MoveModal })));
+const ConfirmDialog = lazy(() => import("./components/ui/ConfirmDialog").then(module => ({ default: module.ConfirmDialog })));
+const Notification = lazy(() => import("./components/ui/Notification").then(module => ({ default: module.Notification })));
 const SettingsPage = lazy(() => import("./components/pages/SettingsPage").then(module => ({ default: module.SettingsPage })));
 const McpSettings = lazy(() => import("./components/pages/McpSettings").then(module => ({ default: module.McpSettings })));
 const TasksPage = lazy(() => import("./components/pages/TasksPage").then(module => ({ default: module.TasksPage })));
@@ -60,102 +56,9 @@ interface AppProps {
 }
 
 function App({ signOut, markUnauthenticated }: AppProps) {
-  const [fileQueryCache] = useState(createBrowserFileQueryCache);
   const initialRoute = useMemo(() => parseAppRoute(window.location), []);
-  const initialFileSnapshot = useMemo(() => {
-    if (initialRoute.kind !== 'files') return null;
-    return fileQueryCache.get(JSON.stringify({
-      currentCategory: initialRoute.category,
-      currentFolder: initialRoute.folder,
-      browseStorage: initialRoute.storage,
-      debouncedSearchQuery: initialRoute.query,
-      sortConfig: { key: 'date', direction: 'desc' },
-    }));
-  }, [fileQueryCache, initialRoute]);
 
-  const [files, setFiles] = useState<FileData[]>(() => initialFileSnapshot?.files ?? []);
-  const [folderAggregations, setFolderAggregations] = useState<FolderAggregation[]>(() => initialFileSnapshot?.folders ?? []);
-  const filesRef = useRef<FileData[]>(files);
-  const folderAggregationsRef = useRef<FolderAggregation[]>(folderAggregations);
-  const [loading, setLoading] = useState(() => initialFileSnapshot === null);
-  const [queryError, setQueryError] = useState<string | null>(null);
-  const [isStale, setIsStale] = useState(false);
-  const [fileCursor, setFileCursor] = useState<string | null>(() => initialFileSnapshot?.nextCursor ?? null);
-  const [hasMoreFiles, setHasMoreFiles] = useState(() => initialFileSnapshot?.hasMore ?? false);
-  const [loadingMoreFiles, setLoadingMoreFiles] = useState(false);
-  const latestFileRequestRef = useRef(new LatestRequest());
-  const fileQueryControllerRef = useRef(new FileQueryController({ debounceMs: 0 }));
-
-  const applyFileQuerySnapshot = useCallback((snapshot: FileQuerySnapshot) => {
-    filesRef.current = snapshot.files;
-    folderAggregationsRef.current = snapshot.folders;
-    setFiles(snapshot.files);
-    setFolderAggregations(snapshot.folders);
-    setFileCursor(snapshot.nextCursor);
-    setHasMoreFiles(snapshot.hasMore);
-  }, []);
-
-  useEffect(() => { filesRef.current = files; }, [files]);
-  useEffect(() => { folderAggregationsRef.current = folderAggregations; }, [folderAggregations]);
-
-  const invalidateFileQueryCache = useCallback(() => {
-    fileQueryCache.invalidate();
-  }, [fileQueryCache]);
-
-
-  // 改用队列管理上传状态
-  const [uploadQueue, setUploadQueue] = useState<QueueItem[]>([]);
-  const [recoveredUploads, setRecoveredUploads] = useState<ChunkUploadSession[]>([]);
-  const [resumingSessionIds, setResumingSessionIds] = useState<string[]>([]);
   const [cancellingRecoveredUpload, setCancellingRecoveredUpload] = useState<ChunkUploadSession | null>(null);
-  const uploadManagerRef = useRef(new BoundedUploadQueue<UploadQueueInput<QueueItem, ChunkUploadSession>, void>(3, async (input, signal) => {
-    const { item, folder, target, resumeSession } = input;
-    setUploadQueue(prev => prev.map(q => q.id === item.id ? { ...q, status: 'uploading' } : q));
-    const upload = resumeSession
-      ? fileApi.resumeChunkedUpload.bind(fileApi, item.file, resumeSession)
-      : (onProgress: Parameters<typeof fileApi.uploadFile>[2], uploadSignal: AbortSignal) => fileApi.uploadFile(
-          item.file,
-          folder,
-          onProgress,
-          uploadSignal,
-          target,
-          session => attachUploadSession(input, session),
-        );
-    const { file } = await upload(progress => {
-      setUploadQueue(prev => prev.map(q => {
-        if (q.id !== item.id) return q;
-        const telemetry = updateUploadTelemetry(q.telemetry || createUploadTelemetry(progress.total), progress.loaded);
-        return {
-          ...q,
-          status: progress.percent === 100 ? 'processing' : 'uploading',
-          progress: progress.percent,
-          loadedBytes: progress.loaded,
-          totalBytes: progress.total,
-          bytesPerSecond: telemetry.bytesPerSecond,
-          etaSeconds: telemetry.etaSeconds,
-          telemetry,
-        };
-      }));
-    }, signal);
-    const archive = { storage: target.accountId || 'local', folder: file.folder ?? null };
-    const storageLabel = target.accountName || target.provider;
-    setUploadQueue(prev => prev.map(q => q.id === item.id
-      ? { ...q, status: 'completed', progress: 100, error: undefined, archive, targetLabel: `${storageLabel} / ${archive.folder || tr('files.root')}` }
-      : q));
-  }));
-  const [isQueueModalOpen, setIsQueueModalOpen] = useState(false);
-  const [isUploadQueuePaused, setIsUploadQueuePaused] = useState(false);
-  const [uploadCapabilities, setUploadCapabilities] = useState<UploadCapabilities | null>(null);
-
-  useEffect(() => {
-    const manager = uploadManagerRef.current;
-    const requests = latestFileRequestRef.current;
-    return () => {
-      manager.reset();
-      requests.cancel();
-    };
-  }, []);
-
   const [storageStats, setStorageStats] = useState<StorageStatsType | null>(null);
   const [storageConfig, setStorageConfig] = useState<StorageConfig | null>(null);
   const [storageConfigFailed, setStorageConfigFailed] = useState(false);
@@ -172,6 +75,7 @@ function App({ signOut, markUnauthenticated }: AppProps) {
     type: "info"
   });
 
+  const closeNotification = useCallback(() => setNotification(prev => ({ ...prev, show: false })), []);
   const { t } = useTranslation();
   const [currentCategory, setCurrentCategory] = useState(() => initialRoute.kind === 'files' ? initialRoute.category : initialRoute.kind);
   const [taskAccountId, setTaskAccountId] = useState<string | null>(() => initialRoute.kind === 'tasks' ? initialRoute.accountId : null);
@@ -189,7 +93,6 @@ function App({ signOut, markUnauthenticated }: AppProps) {
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState(searchQuery);
   const [currentFolder, setCurrentFolder] = useState<string | null>(() => initialRoute.kind === 'files' ? initialRoute.folder : null); // selected folder
   const [browseStorage, setBrowseStorage] = useState(() => initialRoute.kind === 'files' ? initialRoute.storage : null);
-  const browseStorageRef = useRef(browseStorage);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>(() => initialRoute.kind === 'settings' ? initialRoute.section : 'general');
 
   // 重命名状态
@@ -230,21 +133,7 @@ function App({ signOut, markUnauthenticated }: AppProps) {
 
   const applyRoute = useCallback((route: AppRoute) => {
     clearFileInteractionState();
-    const storage = route.kind === 'files' ? route.storage : null;
-    if (storage !== browseStorageRef.current) {
-      browseStorageRef.current = storage;
-      latestFileRequestRef.current.cancel();
-      filesRef.current = [];
-      folderAggregationsRef.current = [];
-      setFiles([]);
-      setFolderAggregations([]);
-      setFileCursor(null);
-      setHasMoreFiles(false);
-      setQueryError(null);
-      setIsStale(false);
-      setLoading(true);
-      setBrowseStorage(storage);
-    }
+    setBrowseStorage(route.kind === 'files' ? route.storage : null);
     if (route.kind === 'files') {
       setCurrentCategory(route.category);
       setCurrentFolder(route.folder);
@@ -323,126 +212,29 @@ function App({ signOut, markUnauthenticated }: AppProps) {
     navigateRoute(routeForSettings(section));
   }, [navigateRoute]);
 
-  const loadIncompleteUploads = useCallback(async (openWhenFound = false) => {
-    try {
-      const sessions = await fileApi.getIncompleteChunkUploads();
-      setRecoveredUploads(sessions);
-      if (openWhenFound && sessions.length > 0) setIsQueueModalOpen(true);
-      return sessions;
-    } catch (error: unknown) {
-      if (isUnauthorizedError(error)) {
-        authService.invalidateSession(error.status);
-      } else {
-        console.error('加载未完成上传失败:', error);
-      }
-      return [];
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadIncompleteUploads(true);
-    void fileApi.getUploadCapabilities()
-      .then(setUploadCapabilities)
-      .catch(error => console.error('加载上传能力失败:', error));
-  }, [loadIncompleteUploads]);
-
-  const buildFileQueryOptions = useCallback((signal?: AbortSignal): FileQueryOptions => {
-    let type: FileQueryOptions['type'];
-    if (currentCategory === 'media') type = 'media';
-    else if (['image', 'video', 'audio', 'document'].includes(currentCategory)) type = currentCategory as FileQueryOptions['type'];
-
-    const folder = currentFolder ?? null;
+  const fileQuery = useMemo<FileQueryOptions | null>(() => {
+    if (!isFileCategory(currentCategory)) return null;
     return {
-      q: debouncedSearchQuery,
+      q: debouncedSearchQuery.trim(),
       storage: browseStorage,
-      type,
-      folder,
+      type: currentCategory === 'all' || currentCategory === 'favorites' ? undefined : currentCategory,
+      folder: currentFolder,
       favorite: currentCategory === 'favorites' ? true : undefined,
       sort: sortConfig.key,
       direction: sortConfig.direction,
-      signal,
     };
   }, [browseStorage, currentCategory, currentFolder, debouncedSearchQuery, sortConfig]);
 
-  const needsFileList = isFileCategory(currentCategory);
-  const needsFolders = needsFileList || currentCategory === 'upload';
-  const fetchFileSnapshot = useCallback(async (signal: AbortSignal): Promise<FileQuerySnapshot> => {
-    const options = buildFileQueryOptions(signal);
-    const [page, folders] = await Promise.all([
-      needsFileList ? fileApi.getFilesPage(options) : { files: [], nextCursor: null, hasMore: false },
-      fileApi.getFolderAggregations(options),
-    ]);
-    return { ...page, folders };
-  }, [buildFileQueryOptions, needsFileList]);
-
-  // 加载文件列表：新 generation 中止旧请求，且只有最新 generation 可提交。
-  const loadFiles = useCallback(async () => {
-    if (!needsFolders || browseStorage !== browseStorageRef.current) return;
-    const request = latestFileRequestRef.current.begin();
-    const hadData = filesRef.current.length > 0 || folderAggregationsRef.current.length > 0;
-    try {
-      setLoading(true);
-      setQueryError(null);
-      const snapshot = await fetchFileSnapshot(request.signal);
-      if (!request.isCurrent()) return;
-      applyFileQuerySnapshot(snapshot);
-      setIsStale(false);
-    } catch (error: unknown) {
-      if (isErrorNamed(error, 'AbortError')) return;
-      if (!request.isCurrent()) return;
-      if (isUnauthorizedError(error)) {
-        authService.invalidateSession(error.status);
-      } else {
-        console.error('加载文件失败:', error);
-        setQueryError(errorMessage(error, t('appCopy.loadFilesFailed')));
-        setIsStale(hadData);
-      }
-    } finally {
-      if (request.isCurrent()) setLoading(false);
-    }
-  }, [needsFolders, browseStorage, fetchFileSnapshot, applyFileQuerySnapshot]);
-
-  // An upload can finish after navigation. Refresh the view that is mounted at completion.
-  const currentFileRefresh = useRef<typeof loadFiles | null>(loadFiles);
-  useLayoutEffect(() => {
-    currentFileRefresh.current = loadFiles;
-    return () => { currentFileRefresh.current = null; };
-  }, [loadFiles]);
-
+  const {
+    files, folders: folderAggregations, hasMore: hasMoreFiles, loadingMore: loadingMoreFiles,
+    loading, queryError, isStale, refresh: loadFiles, loadMore: loadMoreFiles, updateFiles,
+    invalidate: invalidateFileQueryCache, refreshAfterMutation,
+  } = useFileBrowser(fileQuery);
+  const destinations = useFolderPaths(currentCategory === 'upload' || !!movingFile || !!movingFolder);
   const refreshFilesAfterMutation = useCallback(async () => {
-    if (!currentFileRefresh.current) return;
-    invalidateFileQueryCache();
-    await currentFileRefresh.current();
-  }, [invalidateFileQueryCache]);
-
-  const loadMoreFiles = useCallback(async () => {
-    if (!hasMoreFiles || !fileCursor || loadingMoreFiles) return;
-    const request = latestFileRequestRef.current.begin();
-    try {
-      setLoadingMoreFiles(true);
-      const page = await fileApi.getFilesPage({ ...buildFileQueryOptions(request.signal), cursor: fileCursor });
-      if (!request.isCurrent()) return;
-      setFiles(prev => {
-        const seen = new Set(prev.map(file => file.id));
-        return [...prev, ...page.files.filter(file => !seen.has(file.id))];
-      });
-      setFileCursor(page.nextCursor);
-      setHasMoreFiles(page.hasMore);
-      setQueryError(null);
-      setIsStale(false);
-    } catch (error: unknown) {
-      if (isErrorNamed(error, 'AbortError') || !request.isCurrent()) return;
-      if (isUnauthorizedError(error)) {
-        authService.invalidateSession(error.status);
-      } else {
-        console.error('加载更多文件失败:', error);
-        setQueryError(errorMessage(error) || t('appCopy.loadMoreFailed'));
-        setIsStale(true);
-      }
-    } finally {
-      setLoadingMoreFiles(false);
-    }
-  }, [hasMoreFiles, fileCursor, loadingMoreFiles, buildFileQueryOptions]);
+    destinations.reload();
+    await refreshAfterMutation();
+  }, [destinations.reload, refreshAfterMutation]);
 
   // 加载存储统计
   const loadStorageStats = useCallback(async (expectedAccountId?: string | null) => {
@@ -467,8 +259,11 @@ function App({ signOut, markUnauthenticated }: AppProps) {
       && (storageConfig.provider !== config.provider || storageConfig.activeAccountId !== config.activeAccountId);
     setStorageConfig(config);
     setStorageConfigFailed(false);
-    if (targetChanged) setStorageStats(null);
-  }, [storageConfig]);
+    if (targetChanged) {
+      invalidateFileQueryCache();
+      setStorageStats(null);
+    }
+  }, [storageConfig, invalidateFileQueryCache]);
 
   // 加载存储配置 (获取当前提供商)
   const loadStorageConfig = useCallback(async () => {
@@ -487,86 +282,50 @@ function App({ signOut, markUnauthenticated }: AppProps) {
     return () => window.clearTimeout(timer);
   }, [searchQuery]);
 
-  // 认证和查询条件由单一 effect 驱动；先恢复短期缓存，再在后台校验服务器最新数据。
-  useEffect(() => {
-    if (!needsFolders) return;
-    const controller = fileQueryControllerRef.current;
-    const queryKey = JSON.stringify({ currentCategory, currentFolder, browseStorage, debouncedSearchQuery, sortConfig });
-    const cached = fileQueryCache.get(queryKey);
-    if (cached) {
-      applyFileQuerySnapshot(cached);
-      setQueryError(null);
-      setIsStale(false);
-    }
-    controller.schedule(queryKey, async signal => {
-      const request = latestFileRequestRef.current.begin();
-      signal.addEventListener('abort', () => latestFileRequestRef.current.cancel(), { once: true });
-      const hadData = cached !== null || files.length > 0 || folderAggregations.length > 0;
-      try {
-        setLoading(!cached);
-        setQueryError(null);
-        const snapshot = await fetchFileSnapshot(request.signal);
-        if (!request.isCurrent()) throw new DOMException('superseded', 'AbortError');
-        applyFileQuerySnapshot(snapshot);
-        fileQueryCache.set(queryKey, snapshot);
-        setIsStale(false);
-        return snapshot;
-      } catch (error: unknown) {
-        if (!isErrorNamed(error, 'AbortError') && request.isCurrent()) {
-          if (isUnauthorizedError(error)) {
-            authService.invalidateSession(error.status);
-          } else {
-            setQueryError(errorMessage(error, t('appCopy.loadFilesFailed')));
-            setIsStale(hadData);
-          }
-        }
-        throw error;
-      } finally {
-        if (request.isCurrent()) setLoading(false);
-      }
-    }).catch(() => undefined);
-    return () => controller.cancel();
-  }, [needsFolders, currentCategory, currentFolder, browseStorage, debouncedSearchQuery, sortConfig, fetchFileSnapshot, applyFileQuerySnapshot, fileQueryCache]);
-
   useEffect(() => {
     void loadStorageStats();
     void loadStorageConfig();
   }, [loadStorageStats, loadStorageConfig]);
 
-  const handleLogout = useCallback(async () => {
-    uploadManagerRef.current.reset();
-    await signOut();
-  }, [signOut]);
+  const providerLabels = useMemo<Record<string, string>>(() => ({
+    local: t('appCopy.localStorage'),
+    onedrive: 'OneDrive',
+    google_drive: 'Google Drive',
+    aliyun_oss: 'Alibaba Cloud OSS',
+    s3: 'S3',
+    webdav: 'WebDAV',
+    openlist: 'OpenList',
+  }), [t]);
 
-  // 派生上传状态
-  const isUploading = useMemo(() => {
-    return uploadQueue.some(item => item.status === 'pending' || item.status === 'uploading');
-  }, [uploadQueue]);
+  const activeStorageDisplay = useMemo(() => {
+    if (!storageConfig) return null;
+    const account = storageConfig.accounts.find(item => item.id === storageConfig.activeAccountId);
+    return {
+      provider: providerLabels[storageConfig.provider] || storageConfig.provider,
+      account: account?.name || (storageConfig.provider === 'local' ? t('appCopy.localDirectory') : t('appCopy.unnamedAccount')),
+    };
+  }, [storageConfig, t, providerLabels]);
 
-  // 计算上传总进度（上传中心与队列摘要共用）
-  const totalUploadProgress = useMemo(() => {
-    // 只计算当前正在处理或已完成的项目
-    const activeItems = uploadQueue.filter(i => i.status !== 'error');
-    if (activeItems.length === 0) return 0;
-    const total = activeItems.reduce((sum, item) => sum + item.progress, 0);
-    return Math.round(total / activeItems.length);
-  }, [uploadQueue]);
-
-  const handleToggleFolderFavorite = useCallback(async (folderName: string) => {
+  const onUploaded = useCallback(() => Promise.all([refreshFilesAfterMutation(), loadStorageStats()]),
+    [refreshFilesAfterMutation, loadStorageStats]);
+  const uploads = useUploadQueue(onUploaded);
+  const openUploadArchive = useCallback((archive: { storage: string; folder: string | null }) => {
+    uploads.close();
+    navigateRoute(routeForCategory('all', archive));
+  }, [uploads.close, navigateRoute]);
+  const handleLogout = async () => {
     try {
-      const result = await fileApi.toggleFolderFavorite(folderName);
+      await signOut();
+    } catch {
+      setNotification({ show: true, message: t('errors.services.auth.logoutFailed'), type: 'error' });
+    }
+  };
+
+  const handleToggleFolderFavorite = useCallback(async (folderName: string, favorite: boolean) => {
+    try {
+      const result = await fileApi.setFolderFavorite(folderName, favorite);
       if (result.success) {
-        setFiles(prev => prev.map(file =>
-          file.folder && (file.folder === folderName || file.folder.startsWith(`${folderName}/`))
-            ? { ...file, is_favorite: result.isFavorite }
-            : file
-        ));
-        setFolderAggregations(prev => prev.map(folder =>
-          folder.name === folderName || folder.name.startsWith(`${folderName}/`)
-            ? { ...folder, isFavorite: result.isFavorite }
-            : folder
-        ));
-        invalidateFileQueryCache();
+        await refreshAfterMutation();
         setNotification({
           show: true,
           message: t(result.isFavorite ? 'files.favoriteAdded' : 'files.favoriteRemoved'),
@@ -585,115 +344,29 @@ function App({ signOut, markUnauthenticated }: AppProps) {
         });
       }
     }
-  }, [invalidateFileQueryCache, t]);
+  }, [refreshAfterMutation, t]);
 
-  const startUpload = async (newFiles: File[], folder?: string) => {
+  const handleUploadCenterFiles = (files: File[], folder?: string) => {
     if (!storageConfig) {
       setNotification({ show: true, message: t('appCopy.uploadTargetUnavailable'), type: 'error' });
       return;
     }
-    const targetSnapshot = createUploadTargetSnapshot(storageConfig, activeStorageDisplay?.provider || null, folder);
-    // 1. 创建队列项
-    const newItems: QueueItem[] = newFiles.map(file => ({
-      id: `${file.name}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-      file,
-      status: 'pending',
-      progress: 0,
-      totalBytes: file.size,
-      loadedBytes: 0,
-      bytesPerSecond: 0,
-      etaSeconds: null,
-      telemetry: createUploadTelemetry(file.size),
-      targetLabel: targetSnapshot.label,
-    }));
-
-    // 2. 添加到队列
-    setUploadQueue(prev => [...prev, ...newItems]);
-
-    // 单文件也立即展示目标和进度，避免上传状态藏在页面局部。
-    setIsQueueModalOpen(true);
-
-    try {
-      // 有界队列限制同时上传数量，避免大量文件把浏览器连接和服务器临时空间耗尽。
-      const uploadPromises = newItems.map(async (item) => {
-        try {
-          await uploadManagerRef.current.enqueue(item.id, createUploadQueueInput(item, folder, targetSnapshot));
-        } catch (err: unknown) {
-          if (isErrorNamed(err, 'AbortError')) {
-            setUploadQueue(prev => prev.map(q => q.id === item.id ? { ...q, status: 'cancelled', error: t('files.uploadCancelled') } : q));
-            return;
-          }
-          console.error(`File ${item.file.name} upload failed:`, err);
-          if (isUnauthorizedError(err)) {
-            authService.invalidateSession(err.status);
-          }
-          setUploadQueue(prev => prev.map(q => q.id === item.id ? {
-            ...q,
-            status: 'error',
-            error: errorMessage(err, t('files.uploadFailed'))
-          } : q));
-        }
-      });
-
-      await Promise.all(uploadPromises);
-
-      // 5. 文件数据已变化，清掉各分类/目录快照后刷新当前视图。
-      await Promise.all([refreshFilesAfterMutation(), loadStorageStats(), loadIncompleteUploads(false)]);
-
-    } catch (error: unknown) {
-      console.error('批量上传过程出错:', error);
-    }
+    const target = createUploadTargetSnapshot(storageConfig, activeStorageDisplay?.provider || null, folder);
+    void uploads.upload(files, target);
   };
 
-  const handleUploadCenterFiles = useCallback((newFiles: File[], folder?: string) => {
-    if (newFiles.length === 0) return;
-    void startUpload(newFiles, folder);
-  }, [startUpload]);
-
-  const handleResumeUpload = async (session: ChunkUploadSession, file: File) => {
+  const handleResumeUpload = (session: ChunkUploadSession, file: File) => {
     if (file.name !== session.filename || file.size !== session.totalSize) {
       setNotification({ show: true, message: t('appCopy.resumeMismatch'), type: 'error' });
       return;
     }
-    const item: QueueItem = {
-      id: `resume-${session.uploadId}-${Date.now()}`,
-      file,
-      status: 'pending',
-      progress: session.progress,
-      loadedBytes: session.receivedBytes,
-      totalBytes: session.totalSize,
-      bytesPerSecond: 0,
-      etaSeconds: null,
-      telemetry: { ...createUploadTelemetry(session.totalSize), loadedBytes: session.receivedBytes },
-      resumeSessionId: session.uploadId,
-      targetLabel: `${session.targetAccountName || session.targetProvider} / ${session.folder || t('appCopy.autoArchiveFolder')}`,
-    };
-    setUploadQueue(prev => [...prev, item]);
-    setResumingSessionIds(prev => [...prev, session.uploadId]);
-    setIsQueueModalOpen(true);
-    try {
-      const input = createUploadQueueInput<QueueItem, ChunkUploadSession>(item, session.folder, {
-        provider: session.targetProvider,
-        accountId: session.targetAccountId,
-        accountName: session.targetAccountName,
-      });
-      attachUploadSession(input, session);
-      await uploadManagerRef.current.enqueue(item.id, input);
-      setRecoveredUploads(prev => prev.filter(entry => entry.uploadId !== session.uploadId));
-      await Promise.all([refreshFilesAfterMutation(), loadStorageStats()]);
-    } catch (error: unknown) {
-      const cancelled = isErrorNamed(error, 'AbortError');
-      setUploadQueue(prev => prev.map(entry => entry.id === item.id
-        ? { ...entry, status: cancelled ? 'cancelled' : 'error', error: cancelled ? t('files.uploadCancelled') : errorMessage(error, t('appCopy.resumeFailed')) }
-        : entry));
-      await loadIncompleteUploads(false);
-    } finally {
-      setResumingSessionIds(prev => prev.filter(id => id !== session.uploadId));
-    }
-  };
-
-  const handleCancelRecoveredUpload = async (session: ChunkUploadSession) => {
-    setCancellingRecoveredUpload(session);
+    void uploads.upload([file], {
+      provider: session.targetProvider,
+      accountId: session.targetAccountId,
+      accountName: session.targetAccountName,
+      folder: session.folder,
+      label: `${uploadAccountName(session.targetProvider, session.targetAccountName)} / ${session.folder || t('appCopy.autoArchiveFolder')}`,
+    }, session);
   };
 
   const confirmCancelRecoveredUpload = async () => {
@@ -704,10 +377,8 @@ function App({ signOut, markUnauthenticated }: AppProps) {
       const cancellation = await fileApi.cancelChunkUpload(session.uploadId);
       if (cancellation === 'busy') {
         setNotification({ show: true, message: t('appCopy.uploadCompleting'), type: 'info' });
-        await loadIncompleteUploads(false);
         return;
       }
-      setRecoveredUploads(prev => prev.filter(entry => entry.uploadId !== session.uploadId));
       setNotification({
         show: true,
         message: cancellation === 'cancelled' ? t('appCopy.uploadSessionCancelled') : t('appCopy.uploadSessionEnded'),
@@ -715,48 +386,8 @@ function App({ signOut, markUnauthenticated }: AppProps) {
       });
     } catch (error: unknown) {
       setNotification({ show: true, message: errorMessage(error, t('appCopy.cancelUploadFailed')), type: 'error' });
-      await loadIncompleteUploads(false);
-    }
-  };
-
-  // 最小化上传抽屉并清理此刻已结算的项目；活跃任务继续在后台运行。
-  const handleCloseQueue = () => {
-    setIsQueueModalOpen(false);
-    const settledIds = new Set(uploadQueue
-      .filter(item => ['completed', 'error', 'cancelled'].includes(item.status))
-      .map(item => item.id));
-    // 只清理关闭时已结算的条目，避免延迟回调误删随后加入的新上传。
-    setTimeout(() => {
-      setUploadQueue(prev => prev.filter(item => !settledIds.has(item.id)));
-    }, 300);
-  };
-
-  const handleCancelUpload = (id: string) => {
-    uploadManagerRef.current.cancel(id);
-  };
-
-  const handleToggleUploadQueuePause = () => {
-    if (uploadManagerRef.current.isPaused()) {
-      uploadManagerRef.current.resume();
-      setIsUploadQueuePaused(false);
-    } else {
-      uploadManagerRef.current.pause();
-      setIsUploadQueuePaused(true);
-    }
-  };
-
-  const handleRetryUpload = async (id: string) => {
-    setUploadQueue(prev => prev.map(item => item.id === id
-      ? { ...item, status: 'pending', progress: 0, error: undefined }
-      : item));
-    try {
-      await uploadManagerRef.current.retry(id);
-      await Promise.all([refreshFilesAfterMutation(), loadStorageStats()]);
-    } catch (error: unknown) {
-      const cancelled = isErrorNamed(error, 'AbortError');
-      setUploadQueue(prev => prev.map(item => item.id === id
-        ? { ...item, status: cancelled ? 'cancelled' : 'error', error: cancelled ? t('files.uploadCancelled') : (errorMessage(error, t('files.uploadFailed'))) }
-        : item));
+    } finally {
+      await uploads.loadSessions();
     }
   };
 
@@ -764,8 +395,7 @@ function App({ signOut, markUnauthenticated }: AppProps) {
     if (!deletingFile) return;
     try {
       await fileApi.deleteFile(deletingFile.id);
-      setFiles((prev) => prev.filter((f) => f.id !== deletingFile.id));
-      invalidateFileQueryCache();
+      updateFiles(list => list.filter(file => file.id !== deletingFile.id));
       setDeletingFile(null);
       setNotification({ show: true, message: t('files.deleted'), type: 'success' });
       await loadStorageStats();
@@ -783,7 +413,6 @@ function App({ signOut, markUnauthenticated }: AppProps) {
   const performBatchDelete = async () => {
     if (!batchDeletePreview) return;
     try {
-      setLoading(true);
       const result = await fileApi.batchDelete(batchDeletePreview.confirmationToken);
       setBatchDeleteResult(result);
 
@@ -814,8 +443,6 @@ function App({ signOut, markUnauthenticated }: AppProps) {
         setNotification({ show: true, message: errorMessage(error) || t('appCopy.bulkDeleteFailed'), type: 'error' });
         throw error;
       }
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -844,14 +471,10 @@ function App({ signOut, markUnauthenticated }: AppProps) {
     try {
       const result = await fileApi.toggleFavorite(fileId);
       if (result.success) {
-        // 更新本地文件列表中的收藏状态
-        setFiles(prev => prev.map(file => 
-          file.id === fileId 
-            ? { ...file, is_favorite: result.isFavorite }
-            : file
-        ));
-        invalidateFileQueryCache();
-        
+        const markFavorite = (file: FileData) => file.id === fileId ? { ...file, is_favorite: result.isFavorite } : file;
+        updateFiles(list => list.map(markFavorite));
+        setSelectedFile(file => file && markFavorite(file));
+
         // 显示通知
         setNotification({
           show: true,
@@ -871,7 +494,7 @@ function App({ signOut, markUnauthenticated }: AppProps) {
         });
       }
     }
-  }, [invalidateFileQueryCache, t]);
+  }, [updateFiles, t]);
 
   const handleShare = async (password: string, expiration: string) => {
     if (selectedFileIds.length !== 1 || selectedFolderNames.length > 0) {
@@ -908,7 +531,6 @@ function App({ signOut, markUnauthenticated }: AppProps) {
     if (!renamingFile) return;
     try {
       await fileApi.renameFile(renamingFile.id, newName);
-      invalidateFileQueryCache();
       setRenamingFile(null);
       await refreshFilesAfterMutation();
     } catch (error: unknown) {
@@ -975,137 +597,39 @@ function App({ signOut, markUnauthenticated }: AppProps) {
     }
   };
 
-  const filteredFiles = useMemo(() => {
-    return files.filter(file => {
-      const matchesCategory =
-        file.name === '.folder' || // 占位文件始终允许通过，以便计算文件夹列表
-        (currentCategory === "favorites" && file.is_favorite === true) ||
-        currentCategory === "all" ||
-        (currentCategory === "media" && ["image", "video", "audio"].includes(file.type)) ||
-        (currentCategory === "image" && file.type === "image") ||
-        (currentCategory === "video" && file.type === "video") ||
-        (currentCategory === "audio" && file.type === "audio") ||
-        (currentCategory === "document" && !["image", "video", "audio"].includes(file.type));
-
-      const matchesSearch = file.name.toLowerCase().includes(debouncedSearchQuery.toLowerCase()) ||
-        (file.folder && file.folder.toLowerCase().includes(debouncedSearchQuery.toLowerCase()));
-
-      return matchesCategory && matchesSearch;
-    });
-  }, [files, currentCategory, debouncedSearchQuery]);
-
-  // 将数据库中的完整 folder 路径聚合成当前位置的直接子目录。
-  const folders = useMemo(() => {
-    const prefix = currentFolder ? `${currentFolder}/` : '';
-    const grouped = new Map<string, FolderData>();
-
-    for (const aggregation of folderAggregations) {
-      if (currentFolder && aggregation.name === currentFolder) continue;
-      if (prefix && !aggregation.name.startsWith(prefix)) continue;
-      const relative = prefix ? aggregation.name.slice(prefix.length) : aggregation.name;
-      const childSegment = relative.split('/')[0];
-      if (!childSegment) continue;
-      const childPath = prefix ? `${currentFolder}/${childSegment}` : childSegment;
-      const existing = grouped.get(childPath);
-      const candidateFiles = aggregation.coverFile ? [aggregation.coverFile] : [];
-      if (!existing) {
-        grouped.set(childPath, {
-          name: childPath,
-          displayName: childSegment,
-          files: candidateFiles,
-          fileCount: aggregation.fileCount,
-          coverFile: aggregation.coverFile || undefined,
-          latestDate: aggregation.latestDate,
-          isFavorite: aggregation.isFavorite,
-        });
-        continue;
-      }
-      existing.fileCount += aggregation.fileCount;
-      existing.files.push(...candidateFiles);
-      existing.isFavorite = !!existing.isFavorite && aggregation.isFavorite;
-      if (!existing.latestDate || new Date(aggregation.latestDate) > new Date(existing.latestDate)) {
-        existing.latestDate = aggregation.latestDate;
-        existing.coverFile = aggregation.coverFile || existing.coverFile;
-      }
+  const folders = useMemo<FolderData[]>(() => {
+    const children = folderAggregations.map(folder => ({ ...folder, displayName: folderLeafName(folder.name) }));
+    if (sortConfig.key === 'name') {
+      const collator = new Intl.Collator('zh-CN');
+      const direction = sortConfig.direction === 'asc' ? 1 : -1;
+      children.sort((a, b) => direction * collator.compare(a.displayName, b.displayName));
     }
+    return children;
+  }, [folderAggregations, sortConfig]);
 
-    const result = Array.from(grouped.values());
-
-    // 排序逻辑
-    return result.sort((a, b) => {
-      let comparison = 0;
-      if (sortConfig.key === 'name') {
-        comparison = (a.displayName || a.name).localeCompare(b.displayName || b.name, 'zh-CN');
-      } else {
-        // 文件夹日期排序使用其中最新文件的日期
-        const dateA = a.latestDate ? new Date(a.latestDate).getTime() : 0;
-        const dateB = b.latestDate ? new Date(b.latestDate).getTime() : 0;
-        comparison = dateA - dateB;
-      }
-      return sortConfig.direction === 'asc' ? comparison : -comparison;
-    });
-  }, [currentCategory, currentFolder, folderAggregations, sortConfig]);
-
-  // The API already returns a globally sorted cursor page. Preserve that order.
-  const looseFiles = useMemo(() => {
-    return filteredFiles.filter(file => file.name !== '.folder');
-  }, [filteredFiles]);
-
-  // Nested folders preserve the same authoritative server order.
-  const displayFiles = useMemo(() => {
-    if (currentFolder) {
-      return filteredFiles.filter(file => file.folder === currentFolder && file.name !== '.folder');
+  // 搜索、类型和目录由服务端统一筛选，分页顺序与游标一致。
+  const displayedFileSource = useMemo(() => files.filter(file =>
+    file.name !== '.folder' && (currentCategory !== 'favorites' || file.is_favorite)
+  ), [files, currentCategory]);
+  const fileRenderWindowCount = Math.max(1, Math.ceil(displayedFileSource.length / FILE_RENDER_WINDOW_SIZE));
+  useLayoutEffect(() => setFileRenderWindow(0), [fileQuery]);
+  useLayoutEffect(() => {
+    setFileRenderWindow(value => Math.min(value, fileRenderWindowCount - 1));
+  }, [fileRenderWindowCount, fileRenderWindow]);
+  const loadNextBatch = async () => {
+    const atEnd = fileRenderWindow === fileRenderWindowCount - 1;
+    if (await loadMoreFiles() && atEnd) {
+      setFileRenderWindow(current => current === fileRenderWindow ? current + 1 : current);
     }
-    return looseFiles;
-  }, [currentFolder, filteredFiles, looseFiles]);
-
-  useEffect(() => setFileRenderWindow(0), [currentCategory, currentFolder, debouncedSearchQuery, sortConfig]);
-  const displayedFileSource = currentFolder ? displayFiles : looseFiles;
+  };
   const renderedFiles = useMemo(() => {
     const start = fileRenderWindow * FILE_RENDER_WINDOW_SIZE;
     return displayedFileSource.slice(start, start + FILE_RENDER_WINDOW_SIZE);
   }, [displayedFileSource, fileRenderWindow]);
-  const fileRenderWindowCount = Math.max(1, Math.ceil(displayedFileSource.length / FILE_RENDER_WINDOW_SIZE));
 
-  const mediaPreviewFiles = useMemo(() => {
-    const base = currentFolder ? displayFiles : [...folders.flatMap(folder => folder.files.filter(file => file.name !== '.folder')), ...looseFiles];
-    const seen = new Set<string>();
-    return base.filter(file => {
-      if (seen.has(file.id)) return false;
-      seen.add(file.id);
-      return file.type === 'image' || file.type === 'video';
-    });
-  }, [currentFolder, displayFiles, folders, looseFiles]);
-
-  const allFolderNames = useMemo(() => {
-    const names = new Set<string>();
-    folderAggregations.forEach(folder => {
-      const segments = folder.name.split('/');
-      for (let index = 1; index <= segments.length; index++) {
-        names.add(segments.slice(0, index).join('/'));
-      }
-    });
-    return Array.from(names).sort((a, b) => a.localeCompare(b, 'zh-CN'));
-  }, [folderAggregations]);
-
-  const providerLabels = useMemo<Record<string, string>>(() => ({
-    local: t('appCopy.localStorage'),
-    onedrive: 'OneDrive',
-    google_drive: 'Google Drive',
-    aliyun_oss: 'Alibaba Cloud OSS',
-    s3: 'S3',
-    webdav: 'WebDAV',
-    openlist: 'OpenList',
-  }), [t]);
-
-  const activeStorageDisplay = useMemo(() => {
-    if (!storageConfig) return null;
-    const account = storageConfig.accounts.find(item => item.id === storageConfig.activeAccountId);
-    return {
-      provider: providerLabels[storageConfig.provider] || storageConfig.provider,
-      account: account?.name || (storageConfig.provider === 'local' ? t('appCopy.localDirectory') : t('appCopy.unnamedAccount')),
-    };
-  }, [storageConfig, t, providerLabels]);
+  const mediaPreviewFiles = useMemo(() => displayedFileSource.filter(file =>
+    file.type === 'image' || file.type === 'video'
+  ), [displayedFileSource]);
 
   const fileViewState = useMemo(() => describeFileViewState({
     folder: currentFolder,
@@ -1178,7 +702,9 @@ function App({ signOut, markUnauthenticated }: AppProps) {
             onOpenSettings={() => navigateRoute(routeForSettings('telegram'))} />
 
           {/* Main Content Area */}
-          {currentCategory === "about" ? <AboutPage /> : currentCategory === "mcp" ? (
+          {currentCategory === "about" ? (
+            <Suspense fallback={<LazyFallback />}><AboutPage /></Suspense>
+          ) : currentCategory === "mcp" ? (
             <Suspense fallback={<LazyFallback />}>
               <section className="settings-surface settings-page" aria-labelledby="ai-access-title">
                 <header className="tv-page-header"><h1 id="ai-access-title">{t('mcp.nav')}</h1></header>
@@ -1206,126 +732,125 @@ function App({ signOut, markUnauthenticated }: AppProps) {
             </Suspense>
           ) : currentCategory === "tasks" ? (
             <Suspense fallback={<LazyFallback />}>
-              <TasksPage onUnauthorized={markUnauthenticated} onOpenUploads={() => setIsQueueModalOpen(true)} onShowAllTasks={() => navigateRoute(routeForCategory('tasks'))} initialAccountId={taskAccountId} qbittorrentEnabled={qbConfig?.enabled === true}
+              <TasksPage onUnauthorized={markUnauthenticated} onOpenUploads={() => uploads.setOpen(true)} onShowAllTasks={() => navigateRoute(routeForCategory('tasks'))} initialAccountId={taskAccountId} qbittorrentEnabled={qbConfig?.enabled === true}
                 onOpenArchive={(storage, folder) => navigateRoute(routeForCategory('all', { storage, folder }))}
               />
             </Suspense>
           ) : currentCategory === "upload" ? (
             <UploadCenter
               onUpload={handleUploadCenterFiles}
-              uploading={isUploading}
-              uploadProgress={totalUploadProgress}
-              capabilities={uploadCapabilities}
+              summary={uploads.summary}
+              capabilities={uploads.capabilities}
               storageTarget={activeStorageDisplay}
               ready={!!storageConfig}
               storageConfigFailed={storageConfigFailed}
               onRetryStorageConfig={() => void loadStorageConfig()}
-              folders={allFolderNames}
-              queue={uploadQueue}
-              recoveredUploadCount={recoveredUploads.length}
-              onOpenQueue={() => setIsQueueModalOpen(true)}
+              destinations={destinations}
+              queue={uploads.items}
+              recoveredUploadCount={uploads.recoveredSessions.length}
+              onOpenQueue={() => uploads.setOpen(true)}
             />
           ) : (
-            <FilesPage
-              currentCategory={currentCategory}
-              currentFolder={currentFolder}
-              browseStorageLabel={browseStorage === 'local' ? t('appCopy.localDirectory')
-                : browseStorage ? storageConfig?.accounts.find(account => account.id === browseStorage)?.name || browseStorage : null}
-              onExitStorageBrowse={() => navigateRoute(routeForCategory('all'))}
-              searchQuery={searchQuery}
-              onSearchChange={updateSearchQuery}
-              filterControl={<FileTypeFilter value={currentCategory} onChange={handleFileTypeChange} />}
-              onClearFilter={() => navigateRoute(routeForCategory('all', { folder: currentFolder, storage: browseStorage }))}
-              sortConfig={sortConfig}
-              onSort={key => setSortConfig(current => ({ key, direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc' }))}
-              viewMode={viewMode}
-              onViewModeChange={setViewMode}
-              onUpload={() => handleCategoryChange('upload')}
-              onRefresh={() => { void loadFiles(); void loadStorageStats(); }}
-              onCreateFolder={() => setIsCreateFolderModalOpen(true)}
-              onNavigateFolder={navigateFolder}
-              folders={folders}
-              renderedFiles={renderedFiles}
-              displayedFileCount={displayedFileSource.length}
-              loading={loading}
-              initialEmpty={files.length === 0 && folderAggregations.length === 0}
-              queryError={queryError}
-              isStale={isStale}
-              emptyKind={fileViewState.kind}
-              onOpenFolder={navigateFolder}
-              onRenameFolder={setRenamingFolder}
-              onFavoriteFolder={handleToggleFolderFavorite}
-              onMoveFolder={setMovingFolder}
-              onDeleteFolder={storageConfig?.capabilities.userDelete !== false ? deleteFolder : undefined}
-              onPreviewFile={setSelectedFile}
-              onRenameFile={setRenamingFile}
-              onFavoriteFile={handleToggleFavorite}
-              onMoveFile={setMovingFile}
-              onDeleteFile={storageConfig?.capabilities.userDelete !== false ? setDeletingFile : undefined}
-              selection={{
-                active: isSelectionMode,
-                fileIds: selectedFileIds,
-                folderNames: selectedFolderNames,
-                onToggle: () => {
-                  setIsSelectionMode(active => !active);
-                  setSelectedFileIds([]);
-                  setSelectedFolderNames([]);
-                },
-                onFile: toggleFileSelection,
-                onFolder: toggleFolderSelection,
-                onSelectVisible: selected => {
-                  // Only the current rendered file window and displayed folders;
-                  // never imply selection of unloaded cursor results.
-                  const visibleFileIds = renderedFiles.map(file => file.id);
-                  const visibleFolderNames = folders.map(folder => folder.name);
-                  setSelectedFileIds(current => selected
-                    ? Array.from(new Set([...current, ...visibleFileIds]))
-                    : current.filter(id => !visibleFileIds.includes(id)));
-                  setSelectedFolderNames(current => selected
-                    ? Array.from(new Set([...current, ...visibleFolderNames]))
-                    : current.filter(name => !visibleFolderNames.includes(name)));
-                },
-              }}
-              pagination={{
-                renderWindow: fileRenderWindow,
-                windowCount: fileRenderWindowCount,
-                showWindowControls: displayedFileSource.length > FILE_RENDER_WINDOW_SIZE,
-                hasMore: hasMoreFiles,
-                loadingMore: loadingMoreFiles,
-                onPrevious: () => setFileRenderWindow(value => Math.max(0, value - 1)),
-                onNext: () => setFileRenderWindow(value => Math.min(fileRenderWindowCount - 1, value + 1)),
-                onLoadMore: () => void loadMoreFiles(),
-              }}
-              bulkActions={<BulkActionToolbar
-                isVisible
-                selectedFilesCount={selectedFileIds.length}
-                selectedFoldersCount={selectedFolderNames.length}
-                selectedFileId={selectedFileIds.length === 1 ? selectedFileIds[0] : undefined}
-                onCancel={() => {
-                  setIsSelectionMode(false);
-                  setSelectedFileIds([]);
-                  setSelectedFolderNames([]);
+            <Suspense fallback={<LazyFallback />}>
+              <FilesPage
+                currentCategory={currentCategory}
+                currentFolder={currentFolder}
+                browseStorageLabel={browseStorage === 'local' ? t('appCopy.localDirectory')
+                  : browseStorage ? storageConfig?.accounts.find(account => account.id === browseStorage)?.name || browseStorage : null}
+                onExitStorageBrowse={() => navigateRoute(routeForCategory('all'))}
+                searchQuery={searchQuery}
+                onSearchChange={updateSearchQuery}
+                onFileTypeChange={handleFileTypeChange}
+                onClearFilter={() => navigateRoute(routeForCategory('all', { folder: currentFolder, storage: browseStorage }))}
+                sortConfig={sortConfig}
+                onSort={key => setSortConfig(current => ({ key, direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc' }))}
+                viewMode={viewMode}
+                onViewModeChange={setViewMode}
+                onUpload={() => handleCategoryChange('upload')}
+                onRefresh={() => { void loadFiles(); void loadStorageStats(); }}
+                onCreateFolder={() => setIsCreateFolderModalOpen(true)}
+                onNavigateFolder={navigateFolder}
+                folders={folders}
+                renderedFiles={renderedFiles}
+                displayedFileCount={displayedFileSource.length}
+                loading={loading}
+                initialEmpty={displayedFileSource.length === 0 && folders.length === 0}
+                queryError={queryError}
+                isStale={isStale}
+                emptyKind={fileViewState.kind}
+                onOpenFolder={navigateFolder}
+                onRenameFolder={setRenamingFolder}
+                onFavoriteFolder={handleToggleFolderFavorite}
+                onMoveFolder={setMovingFolder}
+                onDeleteFolder={storageConfig?.capabilities.userDelete !== false ? deleteFolder : undefined}
+                onPreviewFile={setSelectedFile}
+                onRenameFile={setRenamingFile}
+                onFavoriteFile={handleToggleFavorite}
+                onMoveFile={setMovingFile}
+                onDeleteFile={storageConfig?.capabilities.userDelete !== false ? setDeletingFile : undefined}
+                selection={{
+                  active: isSelectionMode,
+                  fileIds: selectedFileIds,
+                  folderNames: selectedFolderNames,
+                  onToggle: () => {
+                    setIsSelectionMode(active => !active);
+                    setSelectedFileIds([]);
+                    setSelectedFolderNames([]);
+                  },
+                  onFile: toggleFileSelection,
+                  onFolder: toggleFolderSelection,
+                  onSelectVisible: (selected, visibleFolderNames) => {
+                    // 全选仅作用于当前显示的文件和文件夹。
+                    const visibleFileIds = renderedFiles.map(file => file.id);
+                    setSelectedFileIds(current => selected
+                      ? Array.from(new Set([...current, ...visibleFileIds]))
+                      : current.filter(id => !visibleFileIds.includes(id)));
+                    setSelectedFolderNames(current => selected
+                      ? Array.from(new Set([...current, ...visibleFolderNames]))
+                      : current.filter(name => !visibleFolderNames.includes(name)));
+                  },
                 }}
-                onMove={() => {
-                  if (selectedFileIds.length === 1 && selectedFolderNames.length === 0) {
-                    const file = files.find(item => item.id === selectedFileIds[0]);
-                    if (file) setMovingFile(file);
-                  } else if (selectedFileIds.length === 0 && selectedFolderNames.length === 1) {
-                    setMovingFolder(selectedFolderNames[0]);
-                  }
+                pagination={{
+                  renderWindow: fileRenderWindow,
+                  windowCount: fileRenderWindowCount,
+                  showWindowControls: displayedFileSource.length > FILE_RENDER_WINDOW_SIZE,
+                  hasMore: hasMoreFiles,
+                  loadingMore: loadingMoreFiles,
+                  onPrevious: () => setFileRenderWindow(value => Math.max(0, value - 1)),
+                  onNext: () => setFileRenderWindow(value => Math.min(fileRenderWindowCount - 1, value + 1)),
+                  onLoadMore: loadNextBatch,
                 }}
-                onDelete={() => void handleBatchDelete(selectedFileIds, selectedFolderNames)}
-                onShare={handleShare}
-                shareCapabilities={storageConfig?.capabilities}
-                canDelete={storageConfig?.capabilities.userDelete !== false}
-              />}
-              uploadQueueAction={(uploadQueue.length > 0 || recoveredUploads.length > 0) && !isQueueModalOpen ? (
-                <Button onClick={() => setIsQueueModalOpen(true)}>
-                  <Upload className="h-4 w-4" />
-                  {t('files.uploadQueue', { count: uploadQueue.filter(item => ['pending', 'uploading', 'processing'].includes(item.status)).length + recoveredUploads.length })}
-                </Button>
-              ) : null}
-            />
+                bulkActions={{
+                  isVisible: true,
+                  selectedFilesCount: selectedFileIds.length,
+                  selectedFoldersCount: selectedFolderNames.length,
+                  selectedFileId: selectedFileIds.length === 1 ? selectedFileIds[0] : undefined,
+                  onCancel: () => {
+                    setIsSelectionMode(false);
+                    setSelectedFileIds([]);
+                    setSelectedFolderNames([]);
+                  },
+                  onMove: () => {
+                    if (selectedFileIds.length === 1 && selectedFolderNames.length === 0) {
+                      const file = files.find(item => item.id === selectedFileIds[0]);
+                      if (file) setMovingFile(file);
+                    } else if (selectedFileIds.length === 0 && selectedFolderNames.length === 1) {
+                      setMovingFolder(selectedFolderNames[0]);
+                    }
+                  },
+                  onDelete: () => void handleBatchDelete(selectedFileIds, selectedFolderNames),
+                  onShare: handleShare,
+                  shareCapabilities: storageConfig?.capabilities,
+                  canDelete: storageConfig?.capabilities.userDelete !== false,
+                }}
+                uploadQueueAction={(uploads.items.length > 0 || uploads.recoveredSessions.length > 0) && !uploads.open ? (
+                  <Button onClick={() => uploads.setOpen(true)}>
+                    <Upload className="h-4 w-4" />
+                    {t('files.uploadQueue', { count: uploads.summary.active + uploads.recoveredSessions.length })}
+                  </Button>
+                ) : null}
+              />
+            </Suspense>
           )}
         </div>
 
@@ -1341,112 +866,109 @@ function App({ signOut, markUnauthenticated }: AppProps) {
           )}
         </Suspense>
 
-        {/* 这里的 isOpen 逻辑是：如果有正在上传的，或者用户没点关闭（且有内容），就显示？ */}
-        {/* 现在的逻辑是：多文件触发 setIsQueueModalOpen(true)，关闭则 false。 */}
         <Suspense fallback={null}>
-          {isQueueModalOpen && (
+          {uploads.open && (
             <UploadQueueModal
-              isOpen={isQueueModalOpen}
-              onClose={handleCloseQueue}
-              onCancel={handleCancelUpload}
-              onRetry={handleRetryUpload}
-              isPaused={isUploadQueuePaused}
-              onTogglePause={handleToggleUploadQueuePause}
-              items={uploadQueue}
-              recoveredSessions={recoveredUploads.filter(session => !resumingSessionIds.includes(session.uploadId))}
-              resumingSessionIds={resumingSessionIds}
+              onClose={uploads.close}
+              onCancel={uploads.cancel}
+              onRetry={uploads.retry}
+              isPaused={uploads.paused}
+              onTogglePause={uploads.togglePause}
+              items={uploads.items}
+              summary={uploads.summary}
+              recoveredSessions={uploads.recoveredSessions}
               onResumeSession={handleResumeUpload}
-              onCancelSession={handleCancelRecoveredUpload}
-              onOpenArchive={archive => {
-                handleCloseQueue();
-                navigateRoute(routeForCategory('all', archive));
-              }}
+              onCancelSession={setCancellingRecoveredUpload}
+              onOpenArchive={openUploadArchive}
             />
           )}
         </Suspense>
 
-        <DeleteAlert
-          isOpen={!!deletingFile}
-          onClose={() => setDeletingFile(null)}
-          onConfirm={handleConfirmDelete}
-          fileName={deletingFile?.name}
-        />
-
-        <DeleteAlert
-          isOpen={!!pendingBatchDelete}
-          onClose={() => { setPendingBatchDelete(null); setBatchDeletePreview(null); setBatchDeleteResult(null); }}
-          onConfirm={performBatchDelete}
-          itemCount={batchDeletePreview?.fileCount || 0}
-          dataFileCount={batchDeletePreview?.dataFileCount || 0}
-          placeholderCount={batchDeletePreview?.placeholderCount || 0}
-          folderCount={batchDeletePreview?.folderCount || 0}
-          totalSizeBytes={batchDeletePreview?.totalSizeBytes || 0}
-          result={batchDeleteResult}
-        />
-
-        <ConfirmDialog
-          isOpen={!!cancellingRecoveredUpload}
-          title={t('appCopy.cancelResumeTitle')}
-          description={t('appCopy.cancelResumeDescription', { name: cancellingRecoveredUpload?.filename || '' })}
-          confirmLabel={t('appCopy.cancelUpload')}
-          onClose={() => setCancellingRecoveredUpload(null)}
-          onConfirm={confirmCancelRecoveredUpload}
-        />
-
-        <RenameModal
-          isOpen={!!renamingFile}
-          onClose={() => setRenamingFile(null)}
-          onConfirm={handleFileRename}
-          currentName={renamingFile?.name || ''}
-          type="file"
-        />
-
-        <RenameModal
-          isOpen={!!renamingFolder}
-          onClose={() => setRenamingFolder(null)}
-          onConfirm={handleFolderRename}
-          currentName={renamingFolder?.split('/').pop() || ''}
-          type="folder"
-        />
-
         <Suspense fallback={null}>
+          {deletingFile && (
+            <DeleteAlert
+              isOpen
+              onClose={() => setDeletingFile(null)}
+              onConfirm={handleConfirmDelete}
+              fileName={deletingFile.name}
+            />
+          )}
+          {pendingBatchDelete && (
+            <DeleteAlert
+              isOpen
+              onClose={() => { setPendingBatchDelete(null); setBatchDeletePreview(null); setBatchDeleteResult(null); }}
+              onConfirm={performBatchDelete}
+              itemCount={batchDeletePreview?.fileCount || 0}
+              dataFileCount={batchDeletePreview?.dataFileCount || 0}
+              placeholderCount={batchDeletePreview?.placeholderCount || 0}
+              folderCount={batchDeletePreview?.folderCount || 0}
+              totalSizeBytes={batchDeletePreview?.totalSizeBytes || 0}
+              result={batchDeleteResult}
+            />
+          )}
+          {cancellingRecoveredUpload && (
+            <ConfirmDialog
+              isOpen
+              title={t('appCopy.cancelResumeTitle')}
+              description={t('appCopy.cancelResumeDescription', { name: cancellingRecoveredUpload.filename })}
+              confirmLabel={t('appCopy.cancelUpload')}
+              onClose={() => setCancellingRecoveredUpload(null)}
+              onConfirm={confirmCancelRecoveredUpload}
+            />
+          )}
+          {renamingFile && (
+            <RenameModal
+              isOpen
+              onClose={() => setRenamingFile(null)}
+              onConfirm={handleFileRename}
+              currentName={renamingFile.name}
+              type="file"
+            />
+          )}
+          {renamingFolder && (
+            <RenameModal
+              isOpen
+              onClose={() => setRenamingFolder(null)}
+              onConfirm={handleFolderRename}
+              currentName={renamingFolder.split('/').pop() || ''}
+              type="folder"
+            />
+          )}
           {isCreateFolderModalOpen && (
             <CreateFolderModal
-              isOpen={isCreateFolderModalOpen}
+              isOpen
               onClose={() => setIsCreateFolderModalOpen(false)}
               onConfirm={handleCreateFolder}
               currentFolder={currentFolder}
             />
           )}
+          {(movingFile || movingFolder) && (
+            <MoveModal
+              isOpen
+              onClose={() => {
+                setMovingFile(null);
+                setMovingFolder(null);
+              }}
+              onConfirm={async (dest) => {
+                if (movingFile) await handleMoveFile(dest);
+                else if (movingFolder) await handleMoveFolder(dest);
+              }}
+              currentFolder={movingFolder
+                ? (movingFolder.includes('/') ? movingFolder.split('/').slice(0, -1).join('/') : null)
+                : (movingFile?.folder || null)}
+              destinations={destinations}
+              title={movingFile ? t("file.move") : t("folder.move")}
+              sourceFolder={movingFolder || undefined}
+              isFolder={!!movingFolder}
+              onPreview={movingFolder ? previewFolderMove : undefined}
+            />
+          )}
         </Suspense>
-
-        <MoveModal
-          isOpen={!!movingFile || !!movingFolder}
-          onClose={() => {
-            setMovingFile(null);
-            setMovingFolder(null);
-          }}
-          onConfirm={async (dest) => {
-            if (movingFile) await handleMoveFile(dest);
-            else if (movingFolder) await handleMoveFolder(dest);
-          }}
-          currentFolder={movingFolder
-            ? (movingFolder.includes('/') ? movingFolder.split('/').slice(0, -1).join('/') : null)
-            : (movingFile?.folder || null)}
-          folders={allFolderNames}
-          title={movingFile ? t("file.move") : t("folder.move")}
-          sourceFolder={movingFolder || undefined}
-          isFolder={!!movingFolder}
-          onPreview={movingFolder ? previewFolderMove : undefined}
-        />
       </AppLayout>
 
-      <Notification
-        show={notification.show}
-        message={notification.message}
-        type={notification.type}
-        onClose={() => setNotification(prev => ({ ...prev, show: false }))}
-      />
+      <Suspense fallback={null}>
+        {notification.message && <Notification {...notification} onClose={closeNotification} />}
+      </Suspense>
     </MotionConfig>
   );
 }

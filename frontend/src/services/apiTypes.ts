@@ -91,8 +91,6 @@ export interface ChunkUploadSession {
     folder: string | null;
     status: 'open' | 'completing' | 'failed';
     totalChunks: number;
-    uploadedChunks: number[];
-    uploadedChunkHashes: Record<number, string>;
     receivedBytes: number;
     totalSize: number;
     progress: number;

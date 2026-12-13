@@ -21,6 +21,20 @@ export function folderLeafName(path: string | null | undefined): string {
     return segments(path).at(-1) || '';
 }
 
+// 只有下层文件也能形成目录，移动和上传时这些上级目录同样可选。
+export function folderDestinations(paths: string[]): string[] {
+    const names = new Set<string>();
+    for (const path of paths) {
+        let current = path;
+        while (current && !names.has(current)) {
+            names.add(current);
+            current = current.slice(0, Math.max(0, current.lastIndexOf('/')));
+        }
+    }
+    const collator = new Intl.Collator('zh-CN');
+    return [...names].sort(collator.compare);
+}
+
 export function directChildFolders(paths: string[], current: string | null): FolderBreadcrumb[] {
     const prefix = current ? `${segments(current).join('/')}/` : '';
     const children = new Map<string, FolderBreadcrumb>();

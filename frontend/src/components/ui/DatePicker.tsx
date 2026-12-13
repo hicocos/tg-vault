@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, X } from './icons';
 import { useTranslation } from 'react-i18next';
 
@@ -108,12 +107,9 @@ export const DatePicker: React.FC<DatePickerProps> = ({
     const weekDays = Array.isArray(weekDaysValue) ? weekDaysValue as string[] : [];
 
     return (
-        <motion.div
+        <div
             ref={calendarRef}
-            initial={{ opacity: 0, scale: 0.95, y: -10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: -10 }}
-            className="absolute z-[80] mt-2 w-[300px] max-w-[calc(100vw-48px)] rounded-[10px] border border-border bg-popover p-3 text-popover-foreground shadow-lg"
+            className="tv-date-picker absolute z-[80] mt-2 w-[300px] max-w-[calc(100vw-48px)] rounded-[10px] border border-border bg-popover p-3 text-popover-foreground shadow-lg"
         >
             {/* Header */}
             <div className="flex items-center justify-between mb-4">
@@ -193,6 +189,6 @@ export const DatePicker: React.FC<DatePickerProps> = ({
                     {showYearPicker ? t('files.ui.datePicker.yearHint') : t('files.ui.datePicker.expirationHint')}
                 </div>
             </div>
-        </motion.div>
+        </div>
     );
 };

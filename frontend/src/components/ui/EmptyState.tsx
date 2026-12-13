@@ -1,4 +1,3 @@
-import { motion } from "framer-motion";
 import { FolderOpen, SearchX, WifiOff, AlertTriangle, RefreshCw } from "./icons";
 import { useTranslation } from "react-i18next";
 import { Button } from "./Button";
@@ -24,9 +23,7 @@ export const EmptyState = ({ kind = 'empty-root', onRetry, onClearSearch, onClea
         : kind === 'error' || kind === 'stale' ? AlertTriangle
         : FolderOpen;
     return (
-        <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
+        <div
             className="tv-empty-state"
             role={kind === 'error' || kind === 'offline' ? 'alert' : 'status'}
         >
@@ -42,6 +39,6 @@ export const EmptyState = ({ kind = 'empty-root', onRetry, onClearSearch, onClea
                 {kind === 'empty-search' && onClearSearch && <Button variant="outline" onClick={onClearSearch}>{t('empty.clearSearch')}</Button>}
                 {kind === 'empty-filter' && onClearFilter && <Button variant="outline" onClick={onClearFilter}>{t('empty.clearFilter')}</Button>}
             </div>
-        </motion.div>
+        </div>
     );
 };

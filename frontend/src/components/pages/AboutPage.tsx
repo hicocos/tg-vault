@@ -3,9 +3,8 @@ import { normalizeLocale } from '../../i18n/registry';
 import { ArrowRight, BookOpen, Cloud, Download, ExternalLink, FileText, Folder, Globe, RefreshCw, Share2 } from '../ui/icons';
 import './about.css';
 
-export const aboutCopy = {
+const aboutCopy = {
     'zh-CN': {
-        title: '关于',
         eyebrow: '关于项目',
         tagline: '让 Telegram 文件，有序归档。',
         description: '连接 Telegram 与你的存储空间。从文件转存、频道订阅到 Web 管理，在一个地方完成收集、整理与访问。',
@@ -34,7 +33,6 @@ export const aboutCopy = {
         thanks: '感谢每一位使用者与贡献者。',
     },
     en: {
-        title: 'About',
         eyebrow: 'About the project',
         tagline: 'A home for your Telegram files.',
         description: 'Connect Telegram to your storage. Collect, organize, and access your files with transfers, channel subscriptions, and a web file manager in one place.',
@@ -63,7 +61,6 @@ export const aboutCopy = {
         thanks: 'Thank you to everyone who uses and contributes to TG Vault.',
     },
     ru: {
-        title: 'О проекте',
         eyebrow: 'О проекте',
         tagline: 'Ваши файлы из Telegram — в порядке.',
         description: 'Свяжите Telegram со своим хранилищем. Переносите файлы, подписывайтесь на каналы и управляйте архивом через веб-интерфейс.',

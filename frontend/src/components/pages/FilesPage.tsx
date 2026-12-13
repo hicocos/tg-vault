@@ -1,9 +1,11 @@
-import { Fragment, useId, useState, type ReactNode } from "react";
-import { ArrowLeft, CheckSquare, ChevronDown, ChevronRight, Filter, Folder, FolderPlus, RefreshCw, Search, Upload, X } from "../ui/icons";
+import { Fragment, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { ArrowLeft, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, Filter, Folder, FolderPlus, RefreshCw, Search, Upload, X } from "../ui/icons";
 import { useTranslation } from "react-i18next";
 import { Button } from "../ui/Button";
 import { FileCard } from "../ui/FileCard";
 import { FolderCard, type FolderData } from "../ui/FolderCard";
+import { BulkActionToolbar } from "../ui/BulkActionToolbar";
+import { FileTypeFilter, type FileTypeCategory } from "../ui/FileTypeFilter";
 import { ViewToggle } from "../ui/ViewToggle";
 import { EmptyState } from "../ui/EmptyState";
 import { IndeterminateSpinner } from "../ui/IndeterminateSpinner";
@@ -13,6 +15,28 @@ import type { FileViewStateKind } from "../../services/fileViewState";
 import { fileBrowserCopy } from "../../services/fileBrowserPresentation";
 import "./files.css";
 
+const FOLDERS_PER_PAGE = 60;
+
+function FolderPagination({ page, total, onChange }: { page: number; total: number; onChange: (page: number) => void }) {
+    const { t } = useTranslation();
+    const pages = Math.ceil(total / FOLDERS_PER_PAGE);
+    return (
+        <nav className="tv-folder-pagination" aria-label={t('appCopy.folderLabel')}>
+            <Button size="icon" variant="outline" aria-label={t('files.previousBatch')} disabled={page === 0} onClick={() => onChange(page - 1)}>
+                <ChevronLeft aria-hidden="true" />
+            </Button>
+            <select aria-label={t('files.folderPage')} value={page} onChange={event => onChange(Number(event.target.value))}>
+                {Array.from({ length: pages }, (_, index) => (
+                    <option key={index} value={index}>{index * FOLDERS_PER_PAGE + 1}–{Math.min((index + 1) * FOLDERS_PER_PAGE, total)} / {total}</option>
+                ))}
+            </select>
+            <Button size="icon" variant="outline" aria-label={t('files.nextBatch')} disabled={page + 1 >= pages} onClick={() => onChange(page + 1)}>
+                <ChevronRight aria-hidden="true" />
+            </Button>
+        </nav>
+    );
+}
+
 interface FilesPageProps {
     currentCategory: string;
     currentFolder: string | null;
@@ -20,7 +44,7 @@ interface FilesPageProps {
     onExitStorageBrowse: () => void;
     searchQuery: string;
     onSearchChange: (query: string) => void;
-    filterControl: ReactNode;
+    onFileTypeChange: (category: FileTypeCategory) => void;
     onClearFilter: () => void;
     sortConfig: { key: 'name' | 'date'; direction: 'asc' | 'desc' };
     onSort: (key: 'name' | 'date') => void;
@@ -40,7 +64,7 @@ interface FilesPageProps {
     emptyKind: FileViewStateKind;
     onOpenFolder: (name: string) => void;
     onRenameFolder: (name: string) => void;
-    onFavoriteFolder: (name: string) => void;
+    onFavoriteFolder: (name: string, favorite: boolean) => void;
     onMoveFolder: (name: string) => void;
     onDeleteFolder?: (name: string) => void;
     onPreviewFile: (file: FileData) => void;
@@ -55,7 +79,7 @@ interface FilesPageProps {
         onToggle: () => void;
         onFile: (id: string) => void;
         onFolder: (name: string) => void;
-        onSelectVisible: (selected: boolean) => void;
+        onSelectVisible: (selected: boolean, visibleFolderNames: string[]) => void;
     };
     pagination: {
         renderWindow: number;
@@ -67,7 +91,7 @@ interface FilesPageProps {
         onNext: () => void;
         onLoadMore: () => void;
     };
-    bulkActions: ReactNode;
+    bulkActions: ComponentProps<typeof BulkActionToolbar>;
     uploadQueueAction: ReactNode;
 }
 
@@ -75,7 +99,7 @@ interface FilesPageProps {
 // mutation state stay in App so navigating between pages cannot reset them.
 export const FilesPage = (props: FilesPageProps) => {
     const {
-        currentCategory, currentFolder, browseStorageLabel, onExitStorageBrowse, searchQuery, onSearchChange, filterControl,
+        currentCategory, currentFolder, browseStorageLabel, onExitStorageBrowse, searchQuery, onSearchChange, onFileTypeChange,
         onClearFilter, sortConfig, onSort, viewMode, onViewModeChange, onUpload,
         onRefresh, onCreateFolder, onNavigateFolder, folders, renderedFiles,
         displayedFileCount, loading, initialEmpty, queryError, isStale, emptyKind,
@@ -89,11 +113,31 @@ export const FilesPage = (props: FilesPageProps) => {
         ? (sortConfig.direction === 'asc' ? copy.nameAsc : copy.nameDesc)
         : (sortConfig.direction === 'asc' ? copy.dateAsc : copy.dateDesc);
     const [filtersOpen, setFiltersOpen] = useState(false);
+    const [folderPage, setFolderPage] = useState(0);
+    const foldersSection = useRef<HTMLElement>(null);
+    const filesSection = useRef<HTMLElement>(null);
+    const lastPage = Math.max(0, Math.ceil(folders.length / FOLDERS_PER_PAGE) - 1);
+    const page = Math.min(folderPage, lastPage);
+    const visibleFolders = folders.slice(page * FOLDERS_PER_PAGE, (page + 1) * FOLDERS_PER_PAGE);
+    useLayoutEffect(() => setFolderPage(0), [currentCategory, currentFolder, browseStorageLabel, searchQuery, sortConfig]);
+    useLayoutEffect(() => setFolderPage(current => Math.min(current, lastPage)), [lastPage]);
+
+    const jumpToSection = (section: HTMLElement | null) => {
+        section?.focus({ preventScroll: true });
+        section?.scrollIntoView({ block: 'start' });
+    };
+    const previousWindow = useRef(pagination.renderWindow);
+    useLayoutEffect(() => {
+        if (!loading && previousWindow.current !== pagination.renderWindow) {
+            filesSection.current?.scrollIntoView({ block: 'start' });
+        }
+        previousWindow.current = pagination.renderWindow;
+    }, [loading, pagination.renderWindow]);
     const filtersId = useId();
     const fileIds = new Set(selection.fileIds);
     const folderNames = new Set(selection.folderNames);
-    const visibleCount = renderedFiles.length + folders.length;
-    const selectedVisibleCount = renderedFiles.filter(file => fileIds.has(file.id)).length + folders.filter(folder => folderNames.has(folder.name)).length;
+    const visibleCount = renderedFiles.length + visibleFolders.length;
+    const selectedVisibleCount = renderedFiles.filter(file => fileIds.has(file.id)).length + visibleFolders.filter(folder => folderNames.has(folder.name)).length;
     const allVisibleSelected = visibleCount > 0 && visibleCount === selectedVisibleCount;
     const filterActive = currentCategory !== 'all' && currentCategory !== 'favorites';
     const filterLabel = i18n.language.startsWith('zh') ? '筛选与排序' : i18n.language.startsWith('ru') ? 'Фильтры и сортировка' : 'Filter & sort';
@@ -131,11 +175,11 @@ export const FilesPage = (props: FilesPageProps) => {
                     </Button>
                 </div>
                 <div id={filtersId} className="tv-files-filter-options" hidden={!filtersOpen}>
-                    {currentCategory !== 'favorites' && filterControl}
+                    {currentCategory !== 'favorites' && <FileTypeFilter value={currentCategory} onChange={onFileTypeChange} />}
                     <div className="tv-files-sort-options">
                     <label className="tv-files-sort">
                         <span className="sr-only">{copy.sort}</span>
-                        <select className="tv-field" value={sortConfig.key} onChange={event => onSort(event.target.value as 'name' | 'date')}>
+                        <select value={sortConfig.key} onChange={event => onSort(event.target.value as 'name' | 'date')}>
                             <option value="name">{copy.sortName}</option>
                             <option value="date">{copy.sortDate}</option>
                         </select>
@@ -164,14 +208,14 @@ export const FilesPage = (props: FilesPageProps) => {
                 </div>
                 {selection.active && (
                     <label className="tv-files-select-visible">
-                        <input type="checkbox" checked={allVisibleSelected} ref={element => { if (element) element.indeterminate = selectedVisibleCount > 0 && !allVisibleSelected; }} onChange={event => selection.onSelectVisible(event.target.checked)} disabled={!visibleCount || loading || (!!queryError && !isStale)} />
+                        <input type="checkbox" checked={allVisibleSelected} ref={element => { if (element) element.indeterminate = selectedVisibleCount > 0 && !allVisibleSelected; }} onChange={event => selection.onSelectVisible(event.target.checked, visibleFolders.map(folder => folder.name))} disabled={!visibleCount || loading || (!!queryError && !isStale)} />
                         <span>{t('files.selectVisible')}</span>
                     </label>
                 )}
             </div>
             </section>
 
-            {selection.active && <div className="tv-files-bulk">{bulkActions}</div>}
+            {selection.active && <div className="tv-files-bulk"><BulkActionToolbar {...bulkActions} /></div>}
 
             <div className="tv-files-location">
                 <div className="tv-files-location-main">
@@ -200,12 +244,18 @@ export const FilesPage = (props: FilesPageProps) => {
                 ) : (
                     <>
                         {folders.length > 0 && (
-                            <section className="tv-files-folder-section">
+                            <section className="tv-files-folder-section" ref={foldersSection} tabIndex={-1}>
                                 <div className="tv-files-section-heading">
                                     <h3><Folder aria-hidden="true" />{t('appCopy.folderLabel')}<span className="tv-badge">{folders.length}</span></h3>
+                                    {lastPage > 0 && displayedFileCount > 0 && (
+                                        <Button variant="ghost" size="sm" onClick={() => jumpToSection(filesSection.current)}>
+                                            <ChevronDown aria-hidden="true" />{t('files.jumpToFiles')}
+                                        </Button>
+                                    )}
+                                    {lastPage > 0 && <FolderPagination page={page} total={folders.length} onChange={setFolderPage} />}
                                 </div>
                                 <div className={viewMode === 'grid' ? 'tv-files-grid tv-folders-grid' : 'tv-folders-list'}>
-                                    {folders.map(folder => <FolderCard
+                                    {visibleFolders.map(folder => <FolderCard
                                         key={folder.name} folder={folder} viewMode={viewMode}
                                         onClick={onOpenFolder} onRename={browseStorageLabel ? undefined : onRenameFolder}
                                         onToggleFavorite={browseStorageLabel ? undefined : onFavoriteFolder} onMove={browseStorageLabel ? undefined : onMoveFolder}
@@ -213,10 +263,14 @@ export const FilesPage = (props: FilesPageProps) => {
                                         isSelectionMode={selection.active} isSelected={folderNames.has(folder.name)} onSelect={selection.onFolder}
                                     />)}
                                 </div>
+                                {lastPage > 0 && <FolderPagination page={page} total={folders.length} onChange={next => {
+                                    setFolderPage(next);
+                                    jumpToSection(foldersSection.current);
+                                }} />}
                             </section>
                         )}
                         {displayedFileCount > 0 && (
-                            <section className="tv-files-file-section">
+                            <section className="tv-files-file-section" ref={filesSection} tabIndex={-1}>
                                 {folders.length > 0 && <div className="tv-files-section-heading"><h3>{t('appCopy.fileLabel')}</h3></div>}
                                 {viewMode === 'list' && <div className="tv-files-list-heading" aria-hidden="true"><span>{t('files.sortName')}</span><span>{t('file.moreActions')}</span></div>}
                                 <div className={viewMode === 'grid' ? 'tv-files-grid' : 'tv-files-list'}>

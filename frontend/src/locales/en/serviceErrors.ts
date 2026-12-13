@@ -18,7 +18,7 @@ export const serviceErrors = {
     activateTwoFactorFailed: 'Could not enable two-factor authentication', disableTwoFactorFailed: 'Could not disable two-factor authentication',
   },
   upload: {
-    capabilitiesFailed: "Could not load upload limits", tooLarge: 'The file exceeds the server upload limit of {{size}} GiB',
+    capabilitiesFailed: "Could not load upload limits", tooLarge: 'The file exceeds the server upload limit of {{size}}',
     incompleteFailed: 'Could not load incomplete uploads', sessionUnavailable: 'This upload has already completed, been cancelled, or expired. Refresh the task list.',
     resumeNameOrSizeMismatch: 'The selected file’s name or size does not match the original upload', resumeSizeMismatch: 'The selected file’s size does not match the original upload',
     resumeTypeMismatch: 'The selected file’s type does not match the original upload', resumeContentMismatch: 'The selected file’s contents do not match the original upload',

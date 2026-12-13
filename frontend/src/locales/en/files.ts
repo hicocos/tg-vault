@@ -16,6 +16,8 @@ export const files = {
   fileCount_one: '{{count}} file',
   fileCount_other: '{{count}} files',
   previousBatch: 'Previous batch',
+  folderPage: 'Folder page',
+  jumpToFiles: 'Jump to files',
   nextBatch: 'Next batch',
   loadedBatch: 'Showing batch {{current}} of {{total}}',
   favoriteAdded: 'Added to favorites',
@@ -53,6 +55,7 @@ export const files = {
       renaming: 'Renaming…', confirm: 'Rename',
     },
     move: {
+      search: 'Search destination folders', noResults: 'No matching folders',
       title: 'Move to', subtitle: 'Choose a destination folder', close: 'Close move dialog', currentLocation: 'Current location:',
       previewLoading: 'Checking the destination path for conflicts…', previewFailed: 'Could not load the move preview', finalPath: 'Destination path:',
       impact: 'Folders to move: {{folders}} · Files: {{files}} ({{size}})', moving: 'Moving…', confirm: 'Move', failed: 'Move failed',
@@ -83,6 +86,7 @@ export const files = {
       limitsLoading: '{{base}} · Loading upload limits…', destination: 'Destination: {{destination}}', release: 'Drop to upload',
     },
     uploadQueue: {
+      rateLimited: 'Upload limit reached. The queue will resume at {{time}} unless paused.',
       label: 'Upload queue', processing: 'Processing upload queue', recoverable: 'Uploads ready to resume',
       currentFiles: "{{completed}} of {{total}} files uploaded in this batch", noBrowserUploads: 'No browser uploads',
       serverSessions: " · Server upload tasks: {{count}}", minimize: 'Minimize upload queue', unknownStorage: 'Unknown storage',

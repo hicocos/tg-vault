@@ -1,13 +1,13 @@
 import { authService } from './auth';
 import { tr } from '../i18n/runtime';
-import { ApiActionError } from './apiActionError';
 import { apiRequest } from './httpClient';
 import { sha256Hex } from './chunkHash';
+import { formatBytes } from './formatBytes';
 
-import { API_BASE } from './config';
-import { normalizeApiBase } from './config';
+import { API_BASE, normalizeApiBase } from './config';
 import { classifyBatchDeleteResponse } from './batchDeleteContract';
 import { chunkBounds, parseChunkUploadInit } from './chunkUploadProtocol';
+import type { ResumeIdentity } from './chunkResumeIdentity';
 import { apiActionErrorFromResponse } from './apiActionError';
 import { parseXhrError } from './xhrError';
 import { getApiHeaders } from './clients/clientHeaders';
@@ -66,6 +66,25 @@ export type * from './apiTypes';
 const getHeaders = getApiHeaders;
 const storageQuery = (storage?: string) => storage ? `?storage=${encodeURIComponent(storage)}` : '';
 
+function fileQueryParams(options: FileQueryOptions) {
+    const params = new URLSearchParams();
+    if (options.storage) params.set('storage', options.storage);
+    if (options.q?.trim()) params.set('q', options.q.trim());
+    if (options.type) params.set('type', options.type);
+    if (options.folder !== undefined) params.set('folder', options.folder || '');
+    if (options.favorite !== undefined) params.set('favorite', String(options.favorite));
+    if (options.sort) params.set('sort', options.sort);
+    if (options.direction) params.set('direction', options.direction);
+    return params;
+}
+
+function resolveMediaUrls(file: FileData): FileData {
+    if (!API_BASE) return file;
+    if (file.previewUrl.startsWith('/api/')) file.previewUrl = API_BASE + file.previewUrl;
+    if (file.thumbnailUrl?.startsWith('/api/')) file.thumbnailUrl = API_BASE + file.thumbnailUrl;
+    return file;
+}
+
 async function postStorageAccount<T>(path: string, body: unknown, providerLabel: string): Promise<T> {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 65_000);
@@ -112,40 +131,43 @@ class FileAPI {
         return this.uploadCapabilitiesPromise;
     }
     async getFilesPage(options: FileQueryOptions = {}): Promise<FilesPage> {
-        const params = new URLSearchParams({ page: 'cursor', limit: String(options.limit ?? 200) });
-        if (options.storage) params.set('storage', options.storage);
+        const params = fileQueryParams(options);
+        params.set('page', 'cursor');
+        params.set('limit', String(options.limit ?? 200));
         if (options.cursor) params.set('cursor', options.cursor);
-        if (options.q?.trim()) params.set('q', options.q.trim());
-        if (options.type) params.set('type', options.type);
-        if (options.folder !== undefined) params.set('folder', options.folder || '');
-        if (options.favorite !== undefined) params.set('favorite', String(options.favorite));
-        if (options.sort) params.set('sort', options.sort);
-        if (options.direction) params.set('direction', options.direction);
         const response = await apiRequest(`${API_BASE}/api/files?${params.toString()}`, {
             credentials: 'include',
             headers: getHeaders(),
             signal: options.signal,
         });
         if (!response.ok) throw new Error(tr('errors.services.files.getListFailed'));
-        return response.json();
+        const page: FilesPage = await response.json();
+        if (API_BASE) page.files.forEach(resolveMediaUrls);
+        return page;
     }
 
-    async getFolderAggregations(options: Omit<FileQueryOptions, 'cursor' | 'folder'> = {}): Promise<FolderAggregation[]> {
-        const params = new URLSearchParams();
-        if (options.storage) params.set('storage', options.storage);
-        if (options.q?.trim()) params.set('q', options.q.trim());
-        if (options.type) params.set('type', options.type);
-        if (options.favorite !== undefined) params.set('favorite', String(options.favorite));
-        if (options.sort) params.set('sort', options.sort);
-        if (options.direction) params.set('direction', options.direction);
+    async getFolderPaths(signal: AbortSignal): Promise<string[]> {
+        const response = await apiRequest(`${API_BASE}/api/files/folders/aggregation?view=paths`, {
+            headers: getHeaders(), signal,
+        });
+        const { folders }: { folders: { name: string }[] } = await response.json();
+        return folders.map(folder => folder.name);
+    }
+
+    async getFolderAggregations(options: FileQueryOptions): Promise<FolderAggregation[]> {
+        const params = fileQueryParams(options);
+        params.set('view', 'children');
         const response = await apiRequest(`${API_BASE}/api/files/folders/aggregation?${params.toString()}`, {
             credentials: 'include',
             headers: getHeaders(),
             signal: options.signal,
         });
         if (!response.ok) throw new Error(tr('errors.services.files.getFolderStatsFailed'));
-        const payload = await response.json();
-        return payload.folders;
+        const { folders }: { folders: FolderAggregation[] } = await response.json();
+        if (API_BASE) for (const folder of folders) {
+            if (folder.coverFile) resolveMediaUrls(folder.coverFile);
+        }
+        return folders;
     }
 
     // 获取文件列表
@@ -155,13 +177,13 @@ class FileAPI {
     }
 
     // 获取单个文件
-    async getFile(id: string): Promise<FileData> {
-        const response = await apiRequest(`${API_BASE}/api/files/${id}`, {
+    async getFile(id: string, storage?: string): Promise<FileData> {
+        const response = await apiRequest(`${API_BASE}/api/files/${id}${storageQuery(storage)}`, {
             credentials: 'include',
             headers: getHeaders(),
         });
         if (!response.ok) throw new Error(tr('errors.services.files.getInfoFailed'));
-        return response.json();
+        return resolveMediaUrls(await response.json());
     }
 
     async getMediaStatus(fileId: string, storage?: string): Promise<MediaStatus> {
@@ -183,28 +205,40 @@ class FileAPI {
     // 智能上传：阈值和上限来自服务端能力契约，避免客户端文案/行为漂移。
     async uploadFile(file: File, folder?: string, onProgress?: (progress: UploadProgress) => void, signal?: AbortSignal, target?: UploadTargetSnapshot, onSession?: (session: ChunkUploadSession) => void): Promise<{ success: boolean; file: FileData }> {
         const capabilities = await this.getUploadCapabilities();
-        if (file.size > capabilities.maxChunkUploadBytes) {
-            throw new Error(tr('errors.services.upload.tooLarge', { size: Math.round(capabilities.maxChunkUploadBytes / 1024 / 1024 / 1024) }));
-        }
+        signal?.throwIfAborted();
         if (file.size > capabilities.simpleUploadThresholdBytes) {
+            if (file.size > capabilities.maxChunkUploadBytes) {
+                const limit = Math.max(capabilities.simpleUploadThresholdBytes, capabilities.maxChunkUploadBytes);
+                throw new Error(tr('errors.services.upload.tooLarge', { size: formatBytes(limit) }));
+            }
             return this.chunkedUpload(file, folder, onProgress, signal, undefined, target, onSession);
         }
         return this.simpleUpload(file, folder, onProgress, signal, target);
     }
 
-    async getIncompleteChunkUploads(): Promise<ChunkUploadSession[]> {
-        const response = await apiRequest(`${API_BASE}/api/chunked/sessions`, {
+    async getIncompleteChunkUploads(signal?: AbortSignal): Promise<ChunkUploadSession[]> {
+        const response = await apiRequest(`${API_BASE}/api/chunked/sessions?view=summary`, {
             credentials: 'include',
-            headers: getHeaders(),
+            headers: getHeaders(), signal,
         });
         if (!response.ok) throw new Error(tr('errors.services.upload.incompleteFailed'));
         const payload = await response.json();
         return payload.sessions || [];
     }
 
-    async resumeChunkedUpload(file: File, session: ChunkUploadSession, onProgress?: (progress: UploadProgress) => void, signal?: AbortSignal): Promise<{ success: boolean; file: FileData }> {
-        const liveSession = (await this.getIncompleteChunkUploads()).find(item => item.uploadId === session.uploadId);
-        if (!liveSession) throw new Error(tr('errors.services.upload.sessionUnavailable'));
+    async resumeChunkedUpload(
+        file: File, session: ChunkUploadSession, onProgress?: (progress: UploadProgress) => void,
+        signal?: AbortSignal, onRestart?: (session: ChunkUploadSession) => void,
+    ): Promise<{ success: boolean; file: FileData }> {
+        const response = await apiRequest(`${API_BASE}/api/chunked/${session.uploadId}/status`, {
+            headers: getHeaders(), signal, acceptedStatuses: [404],
+        });
+        if (response.status === 404) throw new Error(tr('errors.services.upload.sessionUnavailable'));
+        const status: Omit<ChunkUploadSession, 'status'> & ResumeIdentity & {
+            status: ChunkUploadSession['status'] | 'completed' | 'cancelled';
+            expired: boolean;
+        } = await response.json();
+        const liveSession = { ...session, ...status };
         if (file.name !== liveSession.filename || file.size !== liveSession.totalSize) {
             throw new Error(tr('errors.services.upload.resumeNameOrSizeMismatch'));
         }
@@ -212,15 +246,24 @@ class FileAPI {
         if (liveSession.mimeType !== mimeType && liveSession.mimeType !== 'application/octet-stream') {
             throw new Error(tr('errors.services.upload.resumeTypeMismatch'));
         }
-        if (liveSession.status === 'completing') throw new Error(tr('errors.services.upload.completing'));
-        const { verifyResumeFileIdentity } = await import('./chunkResumeIdentity.js');
-        await verifyResumeFileIdentity(file, liveSession);
-        return this.chunkedUpload(file, liveSession.folder || undefined, onProgress, signal, liveSession, {
+        const target = {
             provider: liveSession.targetProvider,
             accountId: liveSession.targetAccountId,
             accountName: liveSession.targetAccountName,
             folder: liveSession.folder,
-        });
+        };
+        // 仅本机队列中明确重试的已取消上传可重建会话。结果未知时不能重新上传。
+        if (liveSession.status === 'cancelled' && onRestart) {
+            return this.uploadFile(file, liveSession.folder || undefined, onProgress, signal, target, onRestart);
+        }
+        if (liveSession.status === 'cancelled' || liveSession.expired) throw new Error(tr('errors.services.upload.sessionUnavailable'));
+        if (liveSession.status === 'completing') throw new Error(tr('errors.services.upload.completing'));
+        const { verifyResumeFileIdentity } = await import('./chunkResumeIdentity.js');
+        await verifyResumeFileIdentity(file, liveSession, signal);
+        if (liveSession.status === 'completed') return this.completeChunkedUpload(session.uploadId, signal);
+        return this.chunkedUpload(file, liveSession.folder || undefined, onProgress, signal, {
+            ...liveSession, status: liveSession.status,
+        }, target);
     }
 
     async cancelChunkUpload(uploadId: string): Promise<ChunkUploadCancelStatus> {
@@ -374,6 +417,8 @@ class FileAPI {
             const xhr = new XMLHttpRequest();
             const formData = new FormData();
             formData.append('file', file);
+            // 表单头会转义引号和换行，单独保留原始名称以区分同名字面百分号序列。
+            formData.append('originalName', file.name);
             if (folder) {
                 formData.append('folder', folder);
             }
@@ -385,11 +430,9 @@ class FileAPI {
             // 进度监听
             xhr.upload.addEventListener('progress', (event) => {
                 if (event.lengthComputable && onProgress) {
-                    onProgress({
-                        loaded: event.loaded,
-                        total: event.total,
-                        percent: Math.round((event.loaded / event.total) * 100),
-                    });
+                    // Multipart boundaries and form fields aren't file bytes.
+                    const fraction = event.loaded / event.total;
+                    onProgress({ loaded: Math.floor(file.size * fraction), total: file.size, percent: Math.floor(fraction * 100) });
                 }
             });
 
@@ -401,8 +444,8 @@ class FileAPI {
                         reject(new Error(tr('errors.services.generic.parseResponse')));
                     }
                 } else {
-                    const error = parseXhrError(xhr.status, xhr.responseText);
-                    if (error instanceof ApiActionError && error.kind === 'unauthorized') authService.invalidateSession(error.status);
+                    const error = parseXhrError(xhr);
+                    if (error.kind === 'unauthorized') authService.invalidateSession(error.status);
                     reject(error);
                 }
             });
@@ -419,14 +462,20 @@ class FileAPI {
             xhr.withCredentials = true;
 
             const abortUpload = () => xhr.abort();
-            if (signal?.aborted) {
-                abortUpload();
-                return;
-            }
             signal?.addEventListener('abort', abortUpload, { once: true });
             xhr.addEventListener('loadend', () => signal?.removeEventListener('abort', abortUpload), { once: true });
             xhr.send(formData);
         });
+    }
+
+    private async completeChunkedUpload(uploadId: string, signal?: AbortSignal): Promise<{ success: boolean; file: FileData }> {
+        const response = await apiRequest(`${API_BASE}/api/chunked/complete`, {
+            method: 'POST',
+            headers: getHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ uploadId }),
+            signal,
+        });
+        return response.json();
     }
 
     // 分块上传（适用于大文件）
@@ -435,7 +484,7 @@ class FileAPI {
         folder?: string,
         onProgress?: (progress: UploadProgress) => void,
         signal?: AbortSignal,
-        resumeSession?: ChunkUploadSession,
+        resumeSession?: ChunkUploadSession & ResumeIdentity,
         target?: UploadTargetSnapshot,
         onSession?: (session: ChunkUploadSession) => void,
     ): Promise<{ success: boolean; file: FileData }> {
@@ -443,7 +492,7 @@ class FileAPI {
         let maxChunkBytes: number;
         let totalChunks: number;
         let uploadedBytes = resumeSession?.receivedBytes || 0;
-        let uploadedChunks = new Set(resumeSession?.uploadedChunks || []);
+        const uploadedChunks = new Set(resumeSession?.uploadedChunks);
 
         if (resumeSession) {
             uploadId = resumeSession.uploadId;
@@ -455,7 +504,7 @@ class FileAPI {
                 });
                 if (!retryResponse.ok) throw new Error(tr('errors.services.upload.reopenFailed'));
             }
-            onProgress?.({ loaded: uploadedBytes, total: file.size, percent: Math.round((uploadedBytes / file.size) * 100) });
+            onProgress?.({ loaded: uploadedBytes, total: file.size, percent: Math.floor((uploadedBytes / file.size) * 100) });
         } else {
             const initResponse = await apiRequest(`${API_BASE}/api/chunked/init`, {
                 credentials: 'include',
@@ -477,7 +526,6 @@ class FileAPI {
             }
             const initPayload = await initResponse.json();
             ({ uploadId, maxChunkBytes, totalChunks } = parseChunkUploadInit(initPayload, file.size));
-            uploadedChunks = new Set();
             const initTarget = initPayload.target || target || {};
             onSession?.({
                 uploadId,
@@ -486,8 +534,6 @@ class FileAPI {
                 folder: initTarget.folder ?? folder ?? null,
                 status: 'open',
                 totalChunks,
-                uploadedChunks: [],
-                uploadedChunkHashes: {},
                 receivedBytes: 0,
                 totalSize: file.size,
                 progress: 0,
@@ -502,6 +548,7 @@ class FileAPI {
 
         try {
             for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+                signal?.throwIfAborted();
                 if (uploadedChunks.has(chunkIndex)) continue;
                 const { start, end } = chunkBounds(file.size, chunkIndex, maxChunkBytes);
                 const chunk = file.slice(start, end);
@@ -532,25 +579,12 @@ class FileAPI {
                     onProgress({
                         loaded: uploadedBytes,
                         total: file.size,
-                        percent: Math.round((uploadedBytes / file.size) * 100),
+                        percent: Math.floor((uploadedBytes / file.size) * 100),
                     });
                 }
             }
 
-            const completeResponse = await apiRequest(`${API_BASE}/api/chunked/complete`, {
-                credentials: 'include',
-                method: 'POST',
-                headers: getHeaders({ 'Content-Type': 'application/json' }),
-                body: JSON.stringify({ uploadId }),
-                signal,
-            });
-
-            if (!completeResponse.ok) {
-                const payload = await completeResponse.json().catch(() => ({}));
-                throw new Error(payload.error || tr('errors.services.upload.completeFailed'));
-            }
-
-            return completeResponse.json();
+            return await this.completeChunkedUpload(uploadId, signal);
         } catch (error) {
             if (signal?.aborted) {
                 let cancellation: ChunkUploadCancelStatus;
@@ -656,8 +690,11 @@ class FileAPI {
     }
 
     async getOriginalFileLink(id: string, storage?: string): Promise<string> {
-        const url = `${API_BASE}/api/files/${id}/original${storageQuery(storage)}`;
-        const response = await apiRequest(url, { credentials: 'include', headers: getHeaders(), redirect: 'manual', acceptedStatuses: [301, 302, 303, 307, 308] });
+        // 旧版原件曾允许缓存一天，升级后首次打开也要经过新的文件安全策略。
+        const query = new URLSearchParams({ v: '2' });
+        if (storage) query.set('storage', storage);
+        const url = `${API_BASE}/api/files/${id}/original?${query}`;
+        const response = await apiRequest(url, { method: 'HEAD', headers: getHeaders(), redirect: 'manual', acceptedStatuses: [301, 302, 303, 307, 308] });
         if (!response.ok && response.type !== 'opaqueredirect') throw await apiActionErrorFromResponse(response, tr('errors.services.files.openOriginalFailed'));
         return response.headers.get('Location') || url;
     }
@@ -1139,12 +1176,12 @@ class FileAPI {
     }
 
     // 切换文件夹收藏状态
-    async toggleFolderFavorite(folderName: string): Promise<{ success: boolean; isFavorite: boolean }> {
+    async setFolderFavorite(folderName: string, favorite: boolean): Promise<{ success: boolean; isFavorite: boolean }> {
         const response = await apiRequest(`${API_BASE}/api/files/folders/favorite`, {
             credentials: 'include',
             method: 'POST',
             headers: getHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({ folderName }),
+            body: JSON.stringify({ folderName, favorite }),
         });
         if (!response.ok) throw new Error(tr('errors.services.files.toggleFolderFavoriteFailed'));
         return response.json();

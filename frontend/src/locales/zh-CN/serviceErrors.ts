@@ -29,7 +29,7 @@ export const serviceErrors = {
     getTwoFactorInfoFailed: '获取 2FA 信息失败', activateTwoFactorFailed: '激活失败', disableTwoFactorFailed: '禁用失败',
   },
   upload: {
-    capabilitiesFailed: "获取上传限制失败", tooLarge: '文件超过服务端允许的最大上传大小 {{size}} GiB',
+    capabilitiesFailed: "获取上传限制失败", tooLarge: '文件超过服务端允许的最大上传大小 {{size}}',
     incompleteFailed: '获取未完成上传失败', sessionUnavailable: '该上传会话已完成、取消或过期，请刷新任务列表',
     resumeNameOrSizeMismatch: '所选文件的名称或大小与原上传任务不一致', resumeSizeMismatch: '所选文件的大小与原上传任务不一致',
     resumeTypeMismatch: '所选文件的类型与原上传任务不一致', resumeContentMismatch: '所选文件内容与原上传任务不一致',

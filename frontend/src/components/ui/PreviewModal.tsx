@@ -1,16 +1,16 @@
 import { motion } from "framer-motion";
-import { X, FileText, Download, Video, Music, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, Maximize2, RotateCcw, Copy, Check, Info, RefreshCw } from "./icons";
+import { X, Star, FileText, Download, Video, Music, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, Maximize2, RotateCcw, Copy, Check, Info, RefreshCw } from "./icons";
 import type { FileData } from "./FileCard";
 import { Button } from "./Button";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fileApi } from "../../services/api";
-import { MobileMenu } from "./MobileMenu";
 import { IndeterminateSpinner } from "./IndeterminateSpinner";
 import { ApiActionError, describeActionFailure } from "../../services/apiActionError";
 import { authService } from "../../services/auth";
 import { Dialog } from "./Dialog";
 import { useTranslation } from "react-i18next";
 import { tr } from "../../i18n/runtime";
+import { formatFileDate } from "../../i18n/format";
 import './overlays.css';
 
 interface PreviewModalProps {
@@ -196,7 +196,7 @@ const AudioPlayer = ({ file }: { file: FileData }) => {
 };
 
 export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNavigate }: PreviewModalProps) => {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const [scale, setScale] = useState(1);
     const [imageLoaded, setImageLoaded] = useState(false);
     const [imageError, setImageError] = useState(false);
@@ -207,51 +207,41 @@ export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNa
     const [actionError, setActionError] = useState<string | null>(null);
     const touchStartXRef = useRef<number | null>(null);
     const openedAtRef = useRef<number>(0);
-    const [mobileMenu, setMobileMenu] = useState<{
-        isOpen: boolean;
-        x: number;
-        y: number;
-    }>({
-        isOpen: false,
-        x: 0,
-        y: 0
-    });
-
-    const imageFiles = files.filter(item => item.type === 'image');
+    const imageFiles = useMemo(() => files.filter(item => item.type === 'image'), [files]);
     const currentImageIndex = file?.type === 'image' ? imageFiles.findIndex(item => item.id === file.id) : -1;
     const canGoPrevious = currentImageIndex > 0;
     const canGoNext = currentImageIndex >= 0 && currentImageIndex < imageFiles.length - 1;
     const showImageNavigation = file?.type === 'image' && imageFiles.length > 1;
 
-    const navigateImageBy = (delta: -1 | 1) => {
+    const navigateImageBy = useCallback((delta: -1 | 1) => {
         if (currentImageIndex < 0) return;
         const nextFile = imageFiles[currentImageIndex + delta];
         if (nextFile) onNavigate?.(nextFile);
-    };
+    }, [currentImageIndex, imageFiles, onNavigate]);
 
     useEffect(() => {
-        const handleEsc = (e: KeyboardEvent) => {
+        const handleImageNavigation = (e: KeyboardEvent) => {
             // Dialog owns Escape and the shared scroll lock, including details.
-            if (e.defaultPrevented || detailsOpen || mobileMenu.isOpen) return;
+            if (e.defaultPrevented || detailsOpen) return;
             if (file?.type === 'image' && e.key === "ArrowLeft") navigateImageBy(-1);
             if (file?.type === 'image' && e.key === "ArrowRight") navigateImageBy(1);
         };
-        window.addEventListener("keydown", handleEsc);
-        return () => window.removeEventListener("keydown", handleEsc);
-    }, [file, currentImageIndex, detailsOpen, mobileMenu.isOpen, onNavigate]);
+        window.addEventListener("keydown", handleImageNavigation);
+        return () => window.removeEventListener("keydown", handleImageNavigation);
+    }, [file?.type, detailsOpen, navigateImageBy]);
 
-    useEffect(() => {
-        if (file) {
+    useLayoutEffect(() => {
+        if (file?.id) {
             openedAtRef.current = Date.now();
             setScale(1);
             setImageLoaded(false);
             setImageError(false);
-            setImageErrorMessage(t('files.ui.preview.mediaUnavailable'));
+            setImageErrorMessage(tr('files.ui.preview.mediaUnavailable'));
             setDetailsOpen(false);
             setIdCopied(false);
+            setActionError(null);
         }
-
-    }, [onClose, file, currentImageIndex]);
+    }, [file?.id, file?.previewUrl]);
 
     const handleDownload = async (e?: React.MouseEvent) => {
         e?.stopPropagation();
@@ -264,10 +254,6 @@ export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNa
             if (error instanceof ApiActionError && error.kind === 'unauthorized') authService.invalidateSession(error.status);
             setActionError(describeActionFailure(t('files.ui.preview.downloadAction'), error));
         }
-    };
-
-    const handleMobileMenuClose = () => {
-        setMobileMenu(prev => ({ ...prev, isOpen: false }));
     };
 
     const handleZoomIn = (e: React.MouseEvent) => {
@@ -432,6 +418,7 @@ export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNa
 
     if (!file) return null;
 
+    const date = formatFileDate(file.created_at, i18n.language) || file.date;
     const modalContent = (
         <Dialog open={Boolean(file)} onClose={onClose} closeOnBackdrop={false} labelledBy="preview-title" className="tv-preview-dialog">
                 <motion.div
@@ -451,7 +438,7 @@ export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNa
                             <span className="tv-modal-icon" aria-hidden="true"><FileText className="h-5 w-5" /></span>
                             <div className="tv-preview-heading__text">
                                 <h3 id="preview-title" className="tv-preview-title" title={file.name}>{file.name}</h3>
-                                <p className="tv-preview-meta"><span>{file.size}</span><span>{file.date}</span></p>
+                                <p className="tv-preview-meta"><span>{file.size}</span><time dateTime={file.created_at}>{date}</time></p>
                             </div>
                         </div>
 
@@ -514,6 +501,19 @@ export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNa
                                     <Maximize2 className="h-4 w-4" />
                                 </Button>
                             )}
+                            {onToggleFavorite && (
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="tv-overlay-icon-button"
+                                    onClick={() => onToggleFavorite(file.id)}
+                                    aria-pressed={!!file.is_favorite}
+                                    title={t(file.is_favorite ? 'file.unfavorite' : 'file.favorite')}
+                                    aria-label={t(file.is_favorite ? 'file.unfavorite' : 'file.favorite')}
+                                >
+                                    <Star className="h-4 w-4" weight={file.is_favorite ? 'fill' : 'regular'} />
+                                </Button>
+                            )}
                             <Button
                                 variant="ghost"
                                 size="icon"
@@ -570,7 +570,7 @@ export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNa
                                             </div>
                                             <div>
                                                 <dt>{t('files.ui.preview.time')}</dt>
-                                                <dd>{file.date}</dd>
+                                                <dd>{date}</dd>
                                             </div>
                                         </div>
                                         <div>
@@ -630,21 +630,6 @@ export const PreviewModal = ({ file, onClose, onToggleFavorite, files = [], onNa
                         {renderPreviewContent()}
                     </div>
 
-                    {/* 移动端菜单 */}
-                    <MobileMenu
-                        isOpen={mobileMenu.isOpen}
-                        x={mobileMenu.x}
-                        y={mobileMenu.y}
-                        isFavorite={file?.is_favorite || false}
-                        onDelete={() => {
-                            // 这里可以添加删除功能
-                        }}
-                        onToggleFavorite={() => {
-                            onToggleFavorite?.(file?.id || '');
-                        }}
-                        onDownload={handleDownload}
-                        onClose={handleMobileMenuClose}
-                    />
                 </motion.div>
         </Dialog>
     );

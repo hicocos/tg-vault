@@ -5,6 +5,7 @@ import { Button } from "./Button";
 import { useState, useEffect } from "react";
 import { Dialog } from "./Dialog";
 import type { FolderMovePreview } from "../../services/api";
+import type { FolderDestinations } from "../../hooks/useFileBrowser";
 import { performAsyncMutation } from "../../services/asyncMutation";
 import { formatBytes } from "../../services/formatBytes";
 import './overlays.css';
@@ -14,16 +15,17 @@ interface MoveModalProps {
     onClose: () => void;
     onConfirm: (destinationFolder: string | null) => Promise<void>;
     currentFolder: string | null;
-    folders: string[]; // List of available folder names
+    destinations: FolderDestinations;
     title?: string;
     sourceFolder?: string;
     isFolder?: boolean;
     onPreview?: (destinationFolder: string | null, signal: AbortSignal) => Promise<FolderMovePreview>;
 }
 
-export const MoveModal = ({ isOpen, onClose, onConfirm, currentFolder, folders, title, sourceFolder, isFolder = false, onPreview }: MoveModalProps) => {
+export const MoveModal = ({ isOpen, onClose, onConfirm, currentFolder, destinations, title, sourceFolder, isFolder = false, onPreview }: MoveModalProps) => {
     const { t } = useTranslation();
     const [selectedFolder, setSelectedFolder] = useState<string | null>(currentFolder);
+    const [search, setSearch] = useState("");
     const [preview, setPreview] = useState<FolderMovePreview | null>(null);
     const [previewError, setPreviewError] = useState<string | null>(null);
     const [isPreviewLoading, setIsPreviewLoading] = useState(false);
@@ -33,6 +35,7 @@ export const MoveModal = ({ isOpen, onClose, onConfirm, currentFolder, folders, 
     useEffect(() => {
         if (isOpen) {
             setSelectedFolder(currentFolder);
+            setSearch("");
             setSubmitError(null);
             setIsSubmitting(false);
         }
@@ -46,12 +49,13 @@ export const MoveModal = ({ isOpen, onClose, onConfirm, currentFolder, folders, 
             return;
         }
         const controller = new AbortController();
+        setPreview(null);
         setIsPreviewLoading(true);
         setPreviewError(null);
         onPreview(selectedFolder, controller.signal)
-            .then(result => setPreview(result))
+            .then(result => { if (!controller.signal.aborted) setPreview(result); })
             .catch(error => {
-                if (error?.name !== 'AbortError') setPreviewError(error?.message || t('files.ui.move.previewFailed'));
+                if (!controller.signal.aborted) setPreviewError(error?.message || t('files.ui.move.previewFailed'));
             })
             .finally(() => {
                 if (!controller.signal.aborted) setIsPreviewLoading(false);
@@ -59,16 +63,20 @@ export const MoveModal = ({ isOpen, onClose, onConfirm, currentFolder, folders, 
         return () => controller.abort();
     }, [currentFolder, isFolder, isOpen, onPreview, selectedFolder]);
 
-    // Filter out the current folder from the list
-    const availableFolders = folders.filter(folder =>
+    if (!isOpen) return null;
+
+    const availableFolders = destinations.paths.filter(folder =>
         folder !== currentFolder
         && (!isFolder || !sourceFolder || (folder !== sourceFolder && !folder.startsWith(`${sourceFolder}/`)))
     );
 
-    if (!isOpen) return null;
-
+    const query = search.trim().toLowerCase();
+    const options = query
+        ? availableFolders.filter(folder => folder.toLowerCase().includes(query))
+        : [null, ...availableFolders];
     const isChanged = selectedFolder !== currentFolder;
-    const canConfirm = isChanged && !isPreviewLoading && !previewError && (!isFolder || (!!preview && !preview.conflict));
+    const canConfirm = isChanged && options.includes(selectedFolder) && !isPreviewLoading && !previewError
+        && (!isFolder || (preview?.destinationParent === selectedFolder && !preview.conflict));
 
     const modalContent = (
         <Dialog open={isOpen} onClose={onClose} labelledBy="move-modal-title" describedBy="move-modal-description" closeOnEscape={!isSubmitting} closeOnBackdrop={!isSubmitting}>
@@ -133,77 +141,55 @@ export const MoveModal = ({ isOpen, onClose, onConfirm, currentFolder, folders, 
 
                     {submitError && <p role="alert" className="tv-modal-section tv-form-error">{submitError}</p>}
 
-                    {/* Folder List */}
-                    <div className="tv-folder-list"
-                        style={{
-                            scrollbarWidth: 'thin',
-                            scrollbarColor: 'hsl(var(--muted-foreground) / 0.2) transparent',
-                        }}
-                    >
+                    {(availableFolders.length > 8 || search) && (
+                        <div className="tv-modal-section tv-field">
+                            <input type="search" value={search} disabled={isSubmitting}
+                                placeholder={t('files.ui.move.search')} aria-label={t('files.ui.move.search')}
+                                onChange={event => {
+                                    setSearch(event.target.value);
+                                    setSelectedFolder(currentFolder);
+                                }}
+                            />
+                        </div>
+                    )}
+
+                    <div className="tv-folder-list">
                         <div className="space-y-1">
-                            {/* Root Folder Option */}
-                            <button
-                                type="button"
-                                disabled={isSubmitting}
-                                aria-pressed={selectedFolder === null}
-                                onClick={() => setSelectedFolder(null)}
-                                className={`tv-folder-option ${selectedFolder === null ? "is-selected" : ""}`}
-                            >
-                                <div className="tv-folder-option__icon">
-                                    <FolderRoot className="h-4 w-4" />
-                                </div>
-                                <span className="tv-folder-option__name">
-                                    {t('files.root')}
-                                </span>
-                                {selectedFolder === null && (
-                                    <motion.div
-                                        initial={{ scale: 0 }}
-                                        animate={{ scale: 1 }}
-                                        className="tv-folder-option__check"
+                            {options.map(folder => {
+                                const Icon = folder === null ? FolderRoot : Folder;
+                                const selected = selectedFolder === folder;
+                                return (
+                                    <button
+                                        key={folder ?? ''}
+                                        type="button"
+                                        disabled={isSubmitting}
+                                        aria-pressed={selected}
+                                        onClick={() => setSelectedFolder(folder)}
+                                        className={`tv-folder-option ${selected ? "is-selected" : ""}`}
                                     >
-                                        <Check className="h-3 w-3 text-primary-foreground" />
-                                    </motion.div>
-                                )}
-                            </button>
-
-                            {/* Divider */}
-                            {availableFolders.length > 0 && (
-                                <div className="my-1.5 mx-3 border-t border-border/30" />
-                            )}
-
-                            {/* Existing Folders */}
-                            {availableFolders.map((folder) => (
-                                <button
-                                    key={folder}
-                                    type="button"
-                                    disabled={isSubmitting}
-                                    aria-pressed={selectedFolder === folder}
-                                    onClick={() => setSelectedFolder(folder)}
-                                    className={`tv-folder-option ${selectedFolder === folder ? "is-selected" : ""}`}
-                                >
-                                    <div className="tv-folder-option__icon">
-                                        <Folder className="h-4 w-4" />
-                                    </div>
-                                    <span className="tv-folder-option__name" title={folder}>
-                                        {folder}
-                                    </span>
-                                    {selectedFolder === folder && (
-                                        <motion.div
-                                            initial={{ scale: 0 }}
-                                            animate={{ scale: 1 }}
-                                            className="tv-folder-option__check"
-                                        >
-                                            <Check className="h-3 w-3 text-primary-foreground" />
-                                        </motion.div>
-                                    )}
-                                </button>
-                            ))}
+                                        <span className="tv-folder-option__icon"><Icon className="h-4 w-4" /></span>
+                                        <span className="tv-folder-option__name" title={folder ?? undefined}>
+                                            {folder ?? t('files.root')}
+                                        </span>
+                                        {selected && (
+                                            <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} className="tv-folder-option__check">
+                                                <Check className="h-3 w-3 text-primary-foreground" />
+                                            </motion.span>
+                                        )}
+                                    </button>
+                                );
+                            })}
 
                             {/* Empty state */}
-                            {availableFolders.length === 0 && (
-                                <div className="tv-folder-list-empty">
+                            {destinations.loading ? <p role="status">{t('common.status.loading')}</p> : destinations.error ? (
+                                <div role="alert" className="tv-modal-section tv-form-error">
+                                    <p>{destinations.error}</p>
+                                    <Button variant="outline" size="sm" onClick={destinations.reload}>{t('common.actions.retry')}</Button>
+                                </div>
+                            ) : (query ? options.length === 0 : !availableFolders.length) && (
+                                <div className="tv-folder-list-empty" role="status">
                                     <Folder className="h-7 w-7" />
-                                    <p className="text-xs">{t("app.noOtherFolders")}</p>
+                                    <p className="text-xs">{t(query ? "files.ui.move.noResults" : "app.noOtherFolders")}</p>
                                 </div>
                             )}
                         </div>

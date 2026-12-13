@@ -2,26 +2,20 @@ import { Folder, Star, ChevronRight } from "./icons";
 import { memo, useState, type SyntheticEvent, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { FileMenu } from "./FileMenu";
-import { type FileData } from "../../services/api";
+import type { FolderAggregation } from "../../services/api";
 import { ContextMenu, createFolderMenuItems } from "./ContextMenu";
 import { useLongPress } from "../../hooks/useLongPress";
 import { activateParentControl } from "../../services/keyboardActivation";
 
-export interface FolderData {
-    name: string;
-    displayName?: string;
-    files: FileData[];
-    fileCount: number;
-    coverFile?: FileData;
-    latestDate?: string;
-    isFavorite?: boolean;
+export interface FolderData extends FolderAggregation {
+    displayName: string;
 }
 
 interface FolderCardProps {
     folder: FolderData;
     onClick: (name: string) => void;
     onRename?: (name: string) => void;
-    onToggleFavorite?: (name: string) => void;
+    onToggleFavorite?: (name: string, favorite: boolean) => void;
     onDelete?: (name: string) => void;
     onMove?: (name: string) => void;
     isSelectionMode?: boolean;
@@ -47,12 +41,12 @@ export const FolderCard = memo(function FolderCard({
     const [failedThumbnail, setFailedThumbnail] = useState<string | null>(null);
     const coverFile = folder.coverFile;
     const thumbnailSrc = coverFile?.thumbnailUrl || (coverFile?.type === 'image' ? coverFile.previewUrl : undefined);
-    const isFavorite = folder.isFavorite ?? (folder.files.length > 0 && folder.files.every(file => !!file.is_favorite));
+    const isFavorite = folder.isFavorite;
     const hasActions = !!(onRename || onToggleFavorite || onDelete || onMove);
     const rename = onRename && (() => onRename(folder.name));
     const remove = onDelete && (() => onDelete(folder.name));
     const move = onMove && (() => onMove(folder.name));
-    const toggleFavorite = onToggleFavorite && (() => onToggleFavorite(folder.name));
+    const toggleFavorite = onToggleFavorite && (() => onToggleFavorite(folder.name, !isFavorite));
     const handleCardClick = () => isSelectionMode ? onSelect?.(folder.name) : onClick(folder.name);
     const handleContextMenu = (event: MouseEvent) => {
         event.preventDefault();
@@ -85,7 +79,7 @@ export const FolderCard = memo(function FolderCard({
                 </div>
                 <div className="tv-folder-body">
                     <h3 title={folder.name}>{folder.displayName || folder.name}</h3>
-                    <p>{t('uiAudit.inside')} {t('files.ui.cards.folderFiles', { count: folder.fileCount })}</p>
+                    <p>{t('files.fileCount', { count: folder.fileCount })}</p>
                 </div>
                 {isFavorite && <Star className="tv-folder-favorite" aria-label={t('file.favorite')} />}
                 {!isSelectionMode && hasActions && (

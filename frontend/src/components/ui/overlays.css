@@ -105,7 +105,7 @@
 .tv-location-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .tv-location-value { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 8px; border: 1px solid hsl(var(--border)); border-radius: var(--tv-radius-badge); background: hsl(var(--muted)); }
 .tv-location-value > svg { flex-shrink: 0; }
-.tv-folder-list { max-height: 42dvh; min-height: 180px; overflow-y: auto; overscroll-behavior: contain; padding: 12px; }
+.tv-folder-list { max-height: 42dvh; min-height: 180px; overflow-y: auto; overscroll-behavior: contain; padding: 12px; scrollbar-width: thin; }
 .tv-folder-option { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 46px; padding: 9px 12px; border: 1px solid transparent; border-radius: var(--tv-radius-control); color: hsl(var(--foreground)); text-align: left; transition: background .15s, border-color .15s; }
 .tv-folder-option:hover { background: hsl(var(--muted)); }
 .tv-folder-option.is-selected { border-color: hsl(var(--primary) / .24); background: hsl(var(--accent)); color: hsl(var(--accent-foreground)); }
@@ -114,6 +114,14 @@
 .tv-folder-option__name { flex: 1; min-width: 0; font-size: var(--tv-text-body); line-height: 1.5; overflow-wrap: anywhere; }
 .tv-folder-option__check { display: grid; flex: 0 0 20px; place-items: center; width: 20px; height: 20px; border-radius: var(--tv-radius-badge); background: hsl(var(--primary)); }
 .tv-folder-list-empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; padding: 28px 16px; color: hsl(var(--muted-foreground)); text-align: center; }
+
+/* Keep simple entrance transitions independent of the drag/zoom player. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes tv-popover-in { from { opacity: 0; transform: scale(.98); } }
+  @keyframes tv-empty-in { from { opacity: 0; transform: translateY(8px); } }
+  .tv-popover-menu, .tv-date-picker { animation: tv-popover-in .12s ease-out; }
+  .tv-empty-state { animation: tv-empty-in .16s ease-out; }
+}
 
 /* Popovers stay above preview chrome, below the live notification layer. */
 .tv-menu-backdrop { position: fixed; inset: 0; z-index: calc(var(--tv-z-dialog, 120) + 19); }

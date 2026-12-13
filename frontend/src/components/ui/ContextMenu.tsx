@@ -1,4 +1,3 @@
-import { motion, AnimatePresence } from "framer-motion";
 import { Pencil, Download, Trash2, Star, FolderInput } from "./icons";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -115,38 +114,26 @@ export const ContextMenu = ({ x, y, isOpen, onClose, items }: ContextMenuProps) 
     const position = usePopoverPosition(menuRef, isOpen, x, y);
     usePopoverInteraction(menuRef, isOpen, onClose);
 
+    if (!isOpen) return null;
     return createPortal(
-        <AnimatePresence>
-            {isOpen && (
-                <motion.div
-                    role="menu"
-                    ref={menuRef}
-                    initial={{ opacity: 0, scale: 0.98 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.98 }}
-                    transition={{ duration: 0.12 }}
-                    className="tv-popover-menu"
-                    style={position}
+        <div role="menu" ref={menuRef} className="tv-popover-menu" style={position}>
+            {items.map((item, index) => (
+                <button
+                    type="button"
+                    role="menuitem"
+                    key={index}
+                    className={`tv-menu-item ${item.variant === "danger" ? "tv-menu-item--danger" : ""}`}
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        item.onClick();
+                        onClose();
+                    }}
                 >
-                    {items.map((item, index) => (
-                        <button
-                            type="button"
-                            role="menuitem"
-                            key={index}
-                            className={`tv-menu-item ${item.variant === "danger" ? "tv-menu-item--danger" : ""}`}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                item.onClick();
-                                onClose();
-                            }}
-                        >
-                            <span className="tv-menu-item__icon">{item.icon}</span>
-                            <span className="tv-menu-item__label">{item.label}</span>
-                        </button>
-                    ))}
-                </motion.div>
-            )}
-        </AnimatePresence>,
+                    <span className="tv-menu-item__icon">{item.icon}</span>
+                    <span className="tv-menu-item__label">{item.label}</span>
+                </button>
+            ))}
+        </div>,
         document.body
     );
 };

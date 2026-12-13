@@ -4,6 +4,7 @@ import { Cloud, CheckCircle, Info, X, XCircle } from './icons';
 
 import { IndeterminateSpinner } from './IndeterminateSpinner';
 import { useTranslation } from 'react-i18next';
+import './overlays.css';
 
 export type NotificationType = 'info' | 'success' | 'error' | 'loading';
 
@@ -30,7 +31,7 @@ export const Notification: React.FC<NotificationProps> = ({
             }, duration);
             return () => clearTimeout(timer);
         }
-    }, [show, duration, type, onClose]);
+    }, [show, duration, type, message, onClose]);
 
     const icons = {
         info: <Info className="h-5 w-5" />,

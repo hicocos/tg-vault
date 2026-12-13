@@ -1,6 +1,7 @@
 import { Download, Eye, FileText, Image as ImageIcon, Music, Video, Star } from "./icons";
 import { memo, useState, type SyntheticEvent, type MouseEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { formatFileDate } from "../../i18n/format";
 import { Button } from "./Button";
 import { FileMenu } from "./FileMenu";
 import { fileApi, type FileData } from "../../services/api";
@@ -124,7 +125,11 @@ export const FileCard = memo(function FileCard({
 
                 <div className="tv-file-body">
                     <h3 title={file.name}>{file.name}</h3>
-                    <p className="tv-file-meta">{!isMedia && viewMode === 'list' && <span className="tv-file-format">{formatLabel}</span>}<span className="tv-file-size">{file.size}</span><span className="tv-file-date">{file.date}</span></p>
+                    <p className="tv-file-meta">
+                        {!isMedia && viewMode === 'list' && <span className="tv-file-format">{formatLabel}</span>}
+                        <span className="tv-file-size">{file.size}</span>
+                        <time className="tv-file-date" dateTime={file.created_at}>{formatFileDate(file.created_at, i18n.language) || file.date}</time>
+                    </p>
                     <span className="tv-file-source" title={sourceLabel}><SourceIcon aria-hidden="true" /><span>{sourceLabel}</span></span>
                 </div>
 

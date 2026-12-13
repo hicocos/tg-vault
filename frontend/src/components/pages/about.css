@@ -1,4 +1,4 @@
-.about-page { display: grid; gap: 24px; width: 100%; max-width: 1180px; min-width: 0; margin-inline: auto; padding-block: 4px 24px; font-size: 14px; line-height: 1.75; }
+.about-page { container: about / inline-size; display: grid; gap: 24px; width: 100%; max-width: 1180px; min-width: 0; margin-inline: auto; padding-block: 4px 24px; font-size: 14px; line-height: 1.75; }
 .about-page :is(h1, h2, h3, p) { margin: 0; }
 .about-page h2 { font-size: 18px; line-height: 1.5; }
 .about-page h3 { font-size: 15px; line-height: 1.5; }
@@ -47,7 +47,12 @@
 }
 @media (max-width: 760px) {
   .about-page { gap: 20px; }
+}
+@container about (max-width: 660px) {
   .about-resource-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+@container about (max-width: 320px) {
+  .about-guides { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 480px) {
   .about-page :is(.about-hero, .about-docs, .about-features, .about-resource) { padding: 22px; }
