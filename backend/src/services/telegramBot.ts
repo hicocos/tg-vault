@@ -1634,7 +1634,12 @@ async function initTelegramBotInternal(credentialsOverride?: TelegramBotCredenti
                 { locale: 'en', langCode: 'en' },
                 { locale: 'ru', langCode: 'ru' },
             ];
+            // Include a registration schema version so upgrades re-register
+            // menus even when descriptions are unchanged; otherwise a stale
+            // menu (e.g. English default from an older release) persists
+            // because the fingerprint still matches.
             const commandMenuFingerprint = crypto.createHash('sha256').update(JSON.stringify({
+                registrationVersion: 2,
                 tokenOwner: botToken.split(':', 1)[0],
                 menus: menuLocales.map(({ locale, langCode }) => ({ langCode, commands: buildBotCommandMenu(locale) })),
             })).digest('hex');
